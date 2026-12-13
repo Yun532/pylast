@@ -88,6 +88,9 @@ void LactRealCalibrator::operator()(ArrayEvent& event) const {
         camera.count_to_pe = CalibCamera::Matrix::Zero(2, count);
         DL0Camera output;
         output.image = Eigen::VectorXd::Zero(count);
+        const bool have_saturation = camera.saturation_mask.size() != 0;
+        if (have_saturation)
+            output.saturation_mask = decltype(output.saturation_mask)::Constant(count, false);
         output.peak_time = Eigen::VectorXd::Constant(count, std::numeric_limits<double>::quiet_NaN());
         R1Camera waveform;
         // Nominal peak-to-p.e. factors do not calibrate integrated sample
@@ -114,6 +117,7 @@ void LactRealCalibrator::operator()(ArrayEvent& event) const {
             if (!usable[gain]) gain = 1 - gain;
             if (!usable[gain]) continue; // Missing/bad channels remain masked by zero charge.
             output.image(pixel) = camera.pe(gain, pixel);
+            if (have_saturation) output.saturation_mask(pixel) = camera.saturation_mask(gain, pixel);
             output.peak_time(pixel) = camera.peak_time(gain, pixel);
             if (have_waveforms) {
                 waveform.gain_selection(pixel) = gain;
@@ -122,6 +126,7 @@ void LactRealCalibrator::operator()(ArrayEvent& event) const {
             }
         }
         if (have_waveforms) {
+            waveform.saturation_mask = output.saturation_mask;
             if (!event.r1) event.r1.emplace();
             event.r1->add_tel(tel_id, std::move(waveform));
         }

@@ -91,9 +91,14 @@ LactEventSource::LactEventSource(const std::string& filename,
                                  int64_t max_events,
                                  std::vector<int> subarray,
                                  bool load_simulated_showers,
-                                 bool /*allow_legacy_cherenkov_alias*/)
-    : EventSource(filename, max_events, subarray, load_simulated_showers)
+                                 bool /*allow_legacy_cherenkov_alias*/,
+                                 double saturation_threshold_pe)
+    : EventSource(filename, max_events, subarray, load_simulated_showers),
+      saturation_threshold_pe(saturation_threshold_pe)
 {
+    if (!std::isfinite(saturation_threshold_pe) || saturation_threshold_pe <= 0.) {
+        throw std::invalid_argument("saturation_threshold_pe must be finite and positive");
+    }
     // Keep the mono branch's constructor API. lact_sim already reads both
     // Cherenkov truth field names by default, with primary truth preferred.
     is_stream = false;
@@ -382,7 +387,8 @@ void LactEventSource::load_observations()
     set_branch_if_exists(tree, "n_pixels_camera", &row.n_pixels_camera);
     set_branch_if_exists(tree, "impact_parameter_m", &row.impact_parameter_m);
     set_branch_if_exists(tree, "pixel_id", &pixel_id);
-    set_branch_if_exists(tree, "image_pe", &image_pe);
+    require_branch(tree, "observations", "image_pe");
+    tree->SetBranchAddress("image_pe", &image_pe);
     if (tree->GetBranch("image_primary_cherenkov_pe") != nullptr) {
         tree->SetBranchAddress("image_primary_cherenkov_pe",
                                &image_cherenkov_pe);
@@ -911,7 +917,13 @@ ArrayEvent LactEventSource::get_event(int index)
         if (!keep_tel(obs.telescope_id)) {
             continue;
         }
+        if (obs.pixel_id.size() != obs.image_pe.size()) {
+            throw std::runtime_error("LACT observations.image_pe and pixel_id size mismatch");
+        }
         const Eigen::VectorXd image = dense_image(obs);
+        // Flag the detector signal before optional analysis noise or cleaning.
+        // An untriggered camera has exactly the same threshold and pixel order.
+        const Eigen::Vector<bool, -1> saturated = image.array() >= saturation_threshold_pe;
         const Eigen::VectorXd peak_time = dense_peak_time(obs);
         const Eigen::VectorXd cherenkov_image = dense_cherenkov_image(obs);
         // Every saved telescope gets a SimulatedCamera, including the ones
@@ -921,6 +933,8 @@ ArrayEvent LactEventSource::get_event(int index)
         // non-zero image left those telescopes missing and threw
         // "unordered_map::at: key not found" downstream.
         SimulatedCamera sim_camera;
+        sim_camera.detector_image_pe = image;
+        sim_camera.saturation_mask = saturated;
         sim_camera.true_image_pe = cherenkov_image;
         sim_camera.true_image = cherenkov_image.array().round().cast<int>();
         sim_camera.true_image_sum = sim_camera.true_image.sum();
@@ -948,11 +962,12 @@ ArrayEvent LactEventSource::get_event(int index)
                                            static_cast<int>(waveform.cols()),
                                            std::move(waveform),
                                            std::move(gain_selection),
-                                           time_offset_ns});
+                                           time_offset_ns, saturated});
             }
             else {
                 event.dl0->add_tel(obs.telescope_id,
-                                   DL0Camera{.image = image, .peak_time = peak_time});
+                                   DL0Camera{.image = image, .peak_time = peak_time,
+                                             .saturation_mask = saturated});
             }
         }
     }

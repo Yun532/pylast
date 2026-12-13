@@ -1047,6 +1047,8 @@ Test/
 /test/*
 !/test/test_image_detail.py
 !/test/test_real_data_visualize.py
+!/test/test_real_saturation.py
+!/test/test_lact_saturation.py
 !/test/test_dl3.py
 !/test/test_dl3_images.py
 !/test/test_dl3_external.py

@@ -17,6 +17,7 @@ class DL0Camera
     public:
     Eigen::VectorXd image;
     Eigen::VectorXd peak_time;
+    Eigen::Vector<bool, -1> saturation_mask;
 };
 
 class DL0Event: public BaseTelContainer<DL0Camera>

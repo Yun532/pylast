@@ -143,7 +143,8 @@ void ImageProcessor::operator()(ArrayEvent &event) {
                                   intensity_parameter},
                           .image = std::move(image),
                           .peak_time = std::move(peak_time),
-                          .mask = std::move(mask)});
+                          .mask = std::move(mask),
+                          .saturation_mask = dl0_camera->saturation_mask});
   }
 
   handle_simulation_level(event);
@@ -448,7 +449,10 @@ void ImageProcessor::handle_simulation_level(ArrayEvent &event) {
   }
   for (auto &[tel_id, simulated_camera] : event.simulation->tels) {
     Eigen::VectorXd signal_image;
-    if (simulated_camera->true_image_pe.size() > 0) {
+    if (simulated_camera->detector_image_pe.size() > 0) {
+      // LACT_sim has already modeled the nonlinear pixel response.
+      signal_image = simulated_camera->detector_image_pe;
+    } else if (simulated_camera->true_image_pe.size() > 0) {
       signal_image = simulated_camera->true_image_pe;
     } else {
       signal_image = simulated_camera->true_image.cast<double>();
@@ -473,7 +477,6 @@ void ImageProcessor::handle_simulation_level(ArrayEvent &event) {
           }
           fake_image = fake_image.array() * random_gaussian.array();
         }
-        fake_image = fake_image.array().min(8000);
         simulated_camera->fake_image = std::move(fake_image);
       } else {
         simulated_camera->fake_image = std::move(signal_image);

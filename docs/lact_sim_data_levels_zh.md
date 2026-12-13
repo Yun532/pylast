@@ -55,7 +55,7 @@ NSB。
 
 | 文件字段 | 含义 | pyLAST 对应 | 推荐用途 |
 | --- | --- | --- | --- |
-| ROOT `observations.image_pe` | Cherenkov 与 NSB 合并后，再经过 SiPM 饱和的最终积分图像 | 无波形时为 `event.dl0.tels[tel_id].image` | 默认相机图、清洗和重建输入 |
+| ROOT `observations.image_pe` | 包含上游已模拟的 SiPM 响应的积分电荷 | `event.simulation.tels[tel_id].detector_image_pe`，无波形时也写入 DL0 | 默认模拟相机图和阈值标记 |
 | ROOT `observations.image_primary_cherenkov_pe` | PDE 后、饱和前的 Cherenkov 真值，不含 NSB | `event.simulation.tels[tel_id].true_image` | 真值诊断；旧文件的 `image_cherenkov_pe` 仍可读取 |
 | ROOT `observations.image_primary_nsb_pe` | 饱和前 NSB 分量 | 当前不映射到标准 pyLAST 层级 | NSB 分量诊断 |
 | ROOT `observations.image_fired_cherenkov_pe` | 微单元饱和后的 Cherenkov 整数 fired PE | 当前不映射到标准 pyLAST 层级 | 饱和诊断 |
@@ -116,10 +116,26 @@ mV 单位或定标常数。`LocalPeakExtractor` 默认积分峰附近 7 个 time
 `apply_correction=true` 时，它使用 ROOT 内文件级实测参考脉冲计算窗口包含比例
 并修正尾部。旧的 PE-proxy 文件保持比例 1，不做额外定标。
 
+### 饱和标记
+
+模拟默认按 `image_pe >= 10000` 标记像素。阈值用于分析，不代表 SiPM 的物理饱和起点。
+所有已保存的相机都带有标记，包括未触发镜。后续加噪、清图不改变标记。
+
+```python
+source = LactEventSource("lact_events.root", saturation_threshold_pe=8000)
+event = source[0]
+camera = event.simulation.tels[tel_id]
+pixels = camera.saturation_mask
+flag = camera.is_saturated
+```
+
+`saturation_mask` 和原图像素顺序一致，至少一个像素标记为真时 `is_saturated` 为真。
+这两个字段随读出传入 R1、DL0、DL1，不修改电荷或清图掩码，不自动排除图像。
+[实测读出](real_data.md#硬件饱和标记)按所选增益使用硬件标记。未提供标记时两个字段均为 `None`。
+
 ## 4. 画图层级
 
-LACT ROOT 快速绘图接口默认使用 DL0，也就是无波形模式下的
-`observations.image_pe`：
+LACT 相机总览默认使用 `auto`，优先显示 `observations.image_pe`，没有模拟响应图时回退至 DL0。
 
 ```python
 from pylast.visualize import plot_event_quicklook
@@ -128,7 +144,7 @@ result = plot_event_quicklook(
     "lact_events.root",
     output_dir="plots",
     event_index=0,
-    image_level="dl0",
+    image_level="auto",
 )
 ```
 
@@ -139,11 +155,11 @@ from pylast.visualize import EventVisualizer
 
 visualizer = EventVisualizer(source)
 
-# 默认物理分析图：饱和后的 image_pe
-visualizer.plot_event(event, image_level="dl0")
+# LACT_sim 输出的积分电荷
+visualizer.plot_event(event, image_level="detector")
 
-# 真值诊断图：饱和前、无 NSB 的 image_cherenkov_pe
-visualizer.plot_event(event, image_level="simulation")
+# 单独查看响应前的切伦科夫真值，旧名 simulation 仍可使用
+visualizer.plot_event(event, image_level="truth")
 ```
 
 相机图可以同时叠加真实方向点和真实 shower-detector plane（SDP）：
@@ -182,20 +198,11 @@ pyLAST 读取 DL0 后不应再次加入 NSB，否则会重复计数。
 
 ### pyLAST 现有的近似
 
-pyLAST 的 `ImageProcessor` 有 `image_processor.poisson_noise`。它对
-`simulation.true_image` 逐像素加入固定均值的 Poisson 噪声，并用于假触发和
-算法压力测试。随后会扣除该固定均值，结果保存在 simulation 层的
-`fake_image` 中。
-
-这个功能不是 LACT 探测器响应模拟，原因包括：
-
-- 输入是 Cherenkov-only `true_image`，不是 LACT_sim 的饱和前总输入；
-- 没有光子到达时间和积分窗结构；
-- 不执行 LACT_sim 的 SiPM 微单元饱和模型；
-- 不复现 LACT_sim 的真实相机与阵列触发顺序；
-- 不会把结果替换成 LACT ROOT 已提供的 DL0 `image_pe`。
-
-因此它可以用于重建算法的统计测试，但不能替代 LACT_sim 中的 NSB。
+对未加入夜天光的 LACT 模拟，可用 `image_processor.poisson_noise` 在
+`detector_image_pe` 上添加 Poisson 噪声，重算触发并扣除背景均值。
+结果保存在 `fake_image`，不再做 8,000 PE 截断。没有探测器积分图的其他模拟源
+沿用切伦科夫真值作为输入。这种近似忽略了夜天光与信号对微单元的竞争。
+已在 LACT_sim 加入夜天光时应将该参数设为零。
 
 若以后要在 pyLAST 内实现等价的探测器级 NSB，至少需要饱和前
 `primary_pe`（或逐 p.e. 到达时间/波形）、NSB 率和积分窗，并重新执行饱和与

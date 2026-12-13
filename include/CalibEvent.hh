@@ -11,6 +11,8 @@ public:
     using Matrix = Eigen::Matrix<double, -1, -1, Eigen::RowMajor>;
     Matrix base, peak, area, peak_sample, peak_time, pe, count_to_pe;
     Eigen::Array<bool, -1, -1, Eigen::RowMajor> valid;
+    // Optional hardware flags, indexed like valid. Empty means unavailable.
+    Eigen::Array<bool, -1, -1, Eigen::RowMajor> saturation_mask;
     std::array<Matrix, 2> waveform;
     double sampling_interval_ns = 0.0;
 };

@@ -39,12 +39,11 @@ def _native_triggered_tels(event):
 class LactEventSource:
     """Python adapter around the native LACT ROOT event source.
 
-    Exposes a uniform ``get_triggered_tels`` helper. LACT ROOT readout images
-    are detector-level data. With no waveform tree,
-    ``observations.image_pe`` is exposed as ``event.dl0``; the independent
-    Cherenkov-only, pre-saturation ``observations.image_cherenkov_pe`` branch is
-    exposed as ``event.simulation.tels[*].true_image``. The observations tree
-    is also used as the source-level trigger table.
+    Each saved simulated camera exposes the integrated ``observations.image_pe``
+    as ``detector_image_pe``. The pre-response Cherenkov image is ``true_image_pe``.
+    Set ``saturation_threshold_pe`` (default 10000) to flag pixels at or above
+    this detector signal. ``saturation_mask`` follows camera pixel order and
+    ``is_saturated`` means at least one flagged pixel. Neither alters charge.
     """
 
     def __init__(self, *args, **kwargs):

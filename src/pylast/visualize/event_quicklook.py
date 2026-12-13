@@ -28,9 +28,12 @@ def _image_level_from_type(image_type: str | None = None, image_level: str | Non
     """Map notebook-facing image names to pylast internal image levels."""
 
     if image_type is None:
-        image_type = image_level or "raw"
+        image_type = image_level or "auto"
     key = str(image_type).strip().lower().replace("-", "_")
     aliases = {
+        "auto": "auto",
+        "detector": "detector",
+        "image_pe": "detector",
         "true": "simulation",
         "truth": "simulation",
         "simulation": "simulation",
@@ -51,7 +54,7 @@ def _image_level_from_type(image_type: str | None = None, image_level: str | Non
     }
     if key not in aliases:
         raise ValueError(
-            "image_type must be one of: true, raw, nsb, clean, "
+            "image_type must be one of: auto, detector, true, raw, nsb, clean, "
             "simulation_fake, simulation_fake_clean"
         )
     return aliases[key]
@@ -65,7 +68,7 @@ def plot_event_cores(
     root_file: str | PathLike[str] | None = None,
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_path: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
     show: bool | None = None,
@@ -127,7 +130,7 @@ def plot_event_trigger_timing(
     root_file: str | PathLike[str] | None = None,
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_path: str | PathLike[str] | None = None,
     show_lhaaso_background: bool = True,
     annotate: bool = True,
@@ -221,7 +224,7 @@ def plot_event_sdp_planes(
     root_file: str | PathLike[str] | None = None,
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_path: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
     show: bool | None = None,
@@ -271,7 +274,7 @@ def plot_event_sdp_planes_3d(
     root_file: str | PathLike[str] | None = None,
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_path: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
     z_max: float = 1200.0,
@@ -330,7 +333,7 @@ def plot_event_sdp_planes_3d_interactive(
     root_file: str | PathLike[str] | None = None,
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_html: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
     z_max: float = 1200.0,
@@ -410,7 +413,7 @@ def plot_event_cameras(
     root_file: str | PathLike[str] | None = None,
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     show_hillas: bool = False,
     only_hillas_tels: bool = False,
     show_ideal_position: bool = False,
@@ -495,7 +498,7 @@ def plot_raw_images(
     root_file: str | PathLike[str] | None = None,
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_path: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
     ideal: bool | None = None,
@@ -548,7 +551,7 @@ def plot_gathered_images(
     root_file: str | PathLike[str] | None = None,
     event_index: int = 0,
     max_events: int = -1,
-    image_type: str = "raw",
+    image_type: str | None = None,
     image_level: str | None = None,
     output_path: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
@@ -689,7 +692,7 @@ def plot_root_event_cores(
     root_file: str | PathLike[str],
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_path: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
     show: bool | None = None,
@@ -716,7 +719,7 @@ def plot_root_event_sdp_planes(
     root_file: str | PathLike[str],
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_path: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
     show: bool | None = None,
@@ -741,7 +744,7 @@ def plot_root_event_sdp_planes_3d(
     root_file: str | PathLike[str],
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_path: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
     z_max: float = 1200.0,
@@ -772,7 +775,7 @@ def plot_root_event_sdp_planes_3d_interactive(
     root_file: str | PathLike[str],
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     output_html: str | PathLike[str] | None = None,
     include_non_triggered: bool = False,
     z_max: float = 1200.0,
@@ -799,7 +802,7 @@ def plot_root_event_cameras(
     root_file: str | PathLike[str],
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     show_hillas: bool = False,
     only_hillas_tels: bool = False,
     show_ideal_position: bool = False,
@@ -974,7 +977,7 @@ def plot_event_quicklook(
     output_dir: str | PathLike[str] | None = None,
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     plot_gathered: bool = True,
     plot_telescopes: bool = True,
     plot_event: bool = True,
@@ -995,11 +998,10 @@ def plot_event_quicklook(
     max_events:
         Maximum events exposed by the source. ``-1`` means all events.
     image_level:
-        pylast image level for plotting. For LACT ROOT files, ``dl0`` is the
-        final integrated p.e. image derived from ``observations.image_pe``.
-        With no waveform tree this includes upstream NSB and SiPM saturation
-        when enabled in LACT_sim. ``simulation`` instead selects the
-        Cherenkov-only, pre-saturation ``observations.image_cherenkov_pe``.
+        auto selects LACT observations.image_pe when available, otherwise DL0.
+        detector explicitly requests image_pe. With waveforms, DL0 may be
+        a calibrated waveform integral. Request truth or simulation explicitly
+        for pre-response Cherenkov images.
     plot_gathered, plot_telescopes, plot_event:
         Select which standard event plots to write.
     include_non_triggered:
@@ -1093,7 +1095,7 @@ def show_lact_root_event(
     root_file: str | PathLike[str],
     event_index: int = 0,
     max_events: int = -1,
-    image_level: str = "dl0",
+    image_level: str = "auto",
     kind: str = "telescopes",
     include_non_triggered: bool = False,
     show: bool = True,

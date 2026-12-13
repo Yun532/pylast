@@ -31,6 +31,10 @@ public:
      */
     Eigen::VectorXi true_image;
     Eigen::VectorXd true_image_pe;
+    // LACT observations.image_pe, including the upstream detector response.
+    // This field also exists for non-triggered cameras without waveforms.
+    Eigen::VectorXd detector_image_pe;
+    Eigen::Vector<bool, -1> saturation_mask;
     /**
      * @brief True Impact Parameter object.
      * 

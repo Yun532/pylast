@@ -42,6 +42,9 @@ private:
     TTree* summary_tree = nullptr;
     std::map<int, Long64_t> summary_entries;
     bool raw_waveforms = false;
+    std::string saturation_branch;
+    bool raw_saturation = false;
+    bool summary_saturation = false;
     int tel_id = 0;
     int n_pixels = 0;
     int n_samples = 0;

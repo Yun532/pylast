@@ -54,7 +54,8 @@ public:
                     int64_t max_events,
                     std::vector<int> subarray,
                     bool load_simulated_showers,
-                    bool allow_legacy_cherenkov_alias);
+                    bool allow_legacy_cherenkov_alias,
+                    double saturation_threshold_pe = 10000.0);
     ~LactEventSource() override;
 
     void open_file() override;
@@ -179,6 +180,7 @@ private:
     dense_waveform(const ObservationRow& obs) const;
 
     std::unique_ptr<TFile> file;
+    double saturation_threshold_pe;
     std::string schema_name;
     int schema_version = 0;
     std::string profile;

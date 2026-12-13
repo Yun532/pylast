@@ -25,6 +25,7 @@ class R1Camera
         // waveform.time_reference=image_first) set it so extracted peak times
         // stay comparable across telescopes.
         double time_offset_ns = 0.0;
+        Eigen::Vector<bool, -1> saturation_mask;
 };
 /**
  * @brief R1Event doing three steps:

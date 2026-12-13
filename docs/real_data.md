@@ -30,6 +30,18 @@
 原始输入允许按 FEE 等顺序交错存储事件通道，会先按事件号建立行索引；
 重复或未映射的通道、同一事件中不一致的 Rabbit 时间戳会报错。
 
+## 硬件饱和标记
+
+在 `LactRealEventSource` 中传入 `config_str={"saturation_branch": "eSat"}` 可读取文件中的标记。
+启用前请核实对应解码程序实际填写了该分支。部分旧程序固定写入 false，因此默认不启用。
+`eventShow` 需要与 `map_number`、`HG_LG` 顺序一致的布尔数组，`waveforms` 每行需要一个布尔值。
+配对文件中任一来源有标记即可。若两者都有，逐增益、逐像素核对，冲突时会报错。
+未配置时标记留空。显式配置后找不到分支或格式不符会报错。
+
+`event.c1.tels[tel_id].saturation_mask` 按高、低增益分两行存放。
+R1、DL0、DL1 的 `saturation_mask` 采用实际选中增益的标记，任一像素为真时 `is_saturated` 为真。
+未配置时两个字段均为 `None`。标记不改变增益选择或电荷，不根据 PE 反推。
+
 ## 标定、时间与指向
 
 有 LED 标定文件时，读取 `led_cal` 的 `event_time`、`GainFactor_AreaH/L`，

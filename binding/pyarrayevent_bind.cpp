@@ -19,6 +19,20 @@
 #include "spdlog/spdlog.h"
 namespace nb = nanobind;
 
+// An empty vector means that the source provided no flags. A full vector
+// of false values is a known, unsaturated readout.
+template <typename Camera>
+static nb::object saturation_mask(const Camera& camera) {
+    if (camera.saturation_mask.size() == 0) return nb::none();
+    return nb::cast(camera.saturation_mask, nb::rv_policy::copy);
+}
+
+template <typename Camera>
+static std::optional<bool> is_saturated(const Camera& camera) {
+    if (camera.saturation_mask.size() == 0) return std::nullopt;
+    return camera.saturation_mask.array().any();
+}
+
 void bind_dl2_event(nb::module_ &m) {
     nb::class_<DL2Event>(m, "DL2Event")
         .def_ro("geometry", &DL2Event::geometry, nb::rv_policy::reference_internal)
@@ -172,6 +186,8 @@ void bind_dl1_event(nb::module_ &m) {
         .def_ro("image", &DL1Camera::image)
         .def_ro("peak_time", &DL1Camera::peak_time)
         .def_ro("mask", &DL1Camera::mask)
+        .def_prop_ro("saturation_mask", &saturation_mask<DL1Camera>)
+        .def_prop_ro("is_saturated", &is_saturated<DL1Camera>)
         .def_ro("image_parameters", &DL1Camera::image_parameters)
         .def("__repr__", [](DL1Camera& self) {
             return fmt::format("DL1Camera:\n  image shape: {}x{}\n  peak_time shape: {}x{}\n  mask shape: {}x{}", 
@@ -293,6 +309,8 @@ void bind_dl0_event(nb::module_ &m) {
     nb::class_<DL0Camera>(m, "DL0Camera")
         .def_ro("image", &DL0Camera::image)
         .def_ro("peak_time", &DL0Camera::peak_time)
+        .def_prop_ro("saturation_mask", &saturation_mask<DL0Camera>)
+        .def_prop_ro("is_saturated", &is_saturated<DL0Camera>)
         .def("__repr__", [](DL0Camera& self) {
             return fmt::format("DL0Camera:\n  image shape: {}x{}\n  peak_time shape: {}x{}", 
                               self.image.rows(), self.image.cols(),
@@ -320,6 +338,8 @@ void bind_r1_event(nb::module_ &m) {
     nb::class_<R1Camera>(m, "R1Camera")
         .def_ro("waveform", &R1Camera::waveform)
         .def_ro("gain_selection", &R1Camera::gain_selection)
+        .def_prop_ro("saturation_mask", &saturation_mask<R1Camera>)
+        .def_prop_ro("is_saturated", &is_saturated<R1Camera>)
         .def("__repr__", [](R1Camera& self) {
             return fmt::format("R1Camera:\n  waveform shape: {}x{}\n  gain_selection shape: {}x{}", 
                               self.waveform.rows(), self.waveform.cols(),
@@ -388,6 +408,9 @@ void bind_simulated_event(nb::module_ &m) {
                 : static_cast<double>(camera.true_image_sum);
         })
         .def_ro("true_image_pe", &SimulatedCamera::true_image_pe)
+        .def_ro("detector_image_pe", &SimulatedCamera::detector_image_pe)
+        .def_prop_ro("saturation_mask", &saturation_mask<SimulatedCamera>)
+        .def_prop_ro("is_saturated", &is_saturated<SimulatedCamera>)
         .def_ro("impact_parameter", &SimulatedCamera::impact_parameter)
         .def("__repr__", &SimulatedCamera::print)
         .def_ro("image_parameters", &SimulatedCamera::image_parameters)
@@ -464,6 +487,7 @@ void bind_array_event(nb::module_ &m) {
         .def_ro("pe", &CalibCamera::pe)
         .def_ro("count_to_pe", &CalibCamera::count_to_pe)
         .def_ro("valid", &CalibCamera::valid)
+        .def_prop_ro("saturation_mask", &saturation_mask<CalibCamera>)
         .def_ro("waveform", &CalibCamera::waveform)
         .def_ro("sampling_interval_ns", &CalibCamera::sampling_interval_ns);
     nb::class_<CalibEvent>(m, "CalibEvent").def_prop_ro("tels", &CalibEvent::get_tels);

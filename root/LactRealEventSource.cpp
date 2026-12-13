@@ -1,6 +1,8 @@
 #include "LactRealEventSource.hh"
 #include "LactWaveformExtractor.hh"
+#include "TClass.h"
 #include "TLeaf.h"
+#include "TVirtualCollectionProxy.h"
 #include "TTreeReader.h"
 #include "TTreeReaderArray.h"
 #include "TTreeReaderValue.h"
@@ -17,6 +19,25 @@ constexpr double missing_value = std::numeric_limits<double>::quiet_NaN();
 void require_branch(TTree* tree, const char* name) {
     if (!tree->GetBranch(name))
         throw std::runtime_error(std::string("Missing measured-data branch: ") + name);
+}
+
+bool has_saturation_branch(TTree* tree, const std::string& name, bool array) {
+    auto* branch = tree ? tree->GetBranch(name.c_str()) : nullptr;
+    if (!branch) return false;
+    TClass* cls = nullptr;
+    EDataType type = kOther_t;
+    branch->GetExpectedType(cls, type);
+    if (cls) {
+        auto* proxy = cls->GetCollectionProxy();
+        if (array && proxy && proxy->GetType() == kBool_t) return true;
+    } else if (type == kBool_t && branch->GetListOfLeaves()->GetEntriesFast() == 1) {
+        auto* leaf = static_cast<TLeaf*>(branch->GetListOfLeaves()->At(0));
+        const bool is_array = leaf->GetLeafCount() || leaf->GetLenStatic() != 1 ||
+                              std::string(leaf->GetTitle()).find('[') != std::string::npos;
+        if (array == is_array) return true;
+    }
+    throw std::runtime_error(std::string(tree->GetName()) + "." + name +
+                             (array ? " must be a bool array" : " must be a scalar bool"));
 }
 
 void checked_entry(TTreeReader& reader, Long64_t entry) {
@@ -117,6 +138,15 @@ void LactRealEventSource::open_file() {
             if (!summary_entries.emplace(*id, reader.GetCurrentEntry()).second)
                 throw std::runtime_error("Duplicate event number in paired analysis_file");
         }
+    }
+    if (config.contains("saturation_branch")) {
+        saturation_branch = config.at("saturation_branch").get<std::string>();
+        if (saturation_branch.empty())
+            throw std::invalid_argument("saturation_branch must be a nonempty branch name");
+        raw_saturation = raw_waveforms && has_saturation_branch(tree, saturation_branch, false);
+        summary_saturation = has_saturation_branch(summary_tree, saturation_branch, true);
+        if (!raw_saturation && !summary_saturation)
+            throw std::runtime_error("Missing measured-data saturation branch: " + saturation_branch);
     }
     const auto count = static_cast<int64_t>(event_rows.size());
     max_events = max_events < 0 ? count : std::min(max_events, count);
@@ -226,6 +256,8 @@ ArrayEvent LactRealEventSource::get_event(int index) {
     camera.base = camera.peak = camera.area = camera.peak_sample = camera.peak_time =
         CalibCamera::Matrix::Constant(2, n_pixels, missing_value);
     camera.valid = decltype(camera.valid)::Constant(2, n_pixels, false);
+    if (raw_saturation || summary_saturation)
+        camera.saturation_mask = decltype(camera.saturation_mask)::Constant(2, n_pixels, false);
     camera.sampling_interval_ns = sampling_interval_ns;
     const auto& rows = event_rows.at(index);
     if (raw_waveforms) {
@@ -257,6 +289,9 @@ void LactRealEventSource::read_summaries(Long64_t entry, CalibCamera& camera, Ar
     TTreeReaderValue<unsigned int> seconds(reader, "RabbitTime"), ticks(reader, "Rabbittime");
     TTreeReaderArray<int> pixels(reader, "map_number");
     TTreeReaderArray<bool> gains(reader, "HG_LG");
+    std::unique_ptr<TTreeReaderArray<bool>> saturation;
+    if (summary_saturation)
+        saturation = std::make_unique<TTreeReaderArray<bool>>(reader, saturation_branch.c_str());
     TTreeReaderArray<float> bases(reader, "base"), peaks(reader, "amp"), areas(reader, "area");
     std::unique_ptr<TTreeReaderArray<short>> peak_samples;
     if (summary_tree->GetBranch("PeakPos")) peak_samples = std::make_unique<TTreeReaderArray<short>>(reader, "PeakPos");
@@ -269,13 +304,20 @@ void LactRealEventSource::read_summaries(Long64_t entry, CalibCamera& camera, Ar
     const auto n = pixels.GetSize();
     auto seen = decltype(camera.valid)::Constant(2, n_pixels, false).eval();
     if (gains.GetSize() != n || bases.GetSize() != n || peaks.GetSize() != n ||
-            areas.GetSize() != n || (peak_samples && peak_samples->GetSize() != n))
+            areas.GetSize() != n || (peak_samples && peak_samples->GetSize() != n) ||
+            (saturation && saturation->GetSize() != n))
         throw std::runtime_error("eventShow channel vectors have inconsistent lengths");
     for (std::size_t row = 0; row < n; ++row) {
         const int pixel = pixels[row] - 1, gain = gains[row] ? 0 : 1;
         if (pixel < 0 || pixel >= n_pixels || seen(gain, pixel))
             throw std::runtime_error("Invalid or duplicate pixel/gain in eventShow");
         seen(gain, pixel) = true;
+        if (saturation) {
+            const bool flag = (*saturation)[row];
+            if (raw_saturation && camera.saturation_mask(gain, pixel) != flag)
+                throw std::runtime_error("Paired analysis_file disagrees on saturation flag");
+            camera.saturation_mask(gain, pixel) = flag;
+        }
         camera.base(gain, pixel) = bases[row];
         camera.peak(gain, pixel) = peaks[row];
         camera.area(gain, pixel) = areas[row];
@@ -298,6 +340,9 @@ void LactRealEventSource::read_waveforms(const std::vector<Long64_t>& rows,
     TTreeReaderValue<unsigned short> fee(reader, "FEE_ID");
     TTreeReaderValue<unsigned char> channel(reader, "channel");
     TTreeReaderValue<bool> high_gain(reader, "HG_LG");
+    std::unique_ptr<TTreeReaderValue<bool>> saturation;
+    if (raw_saturation)
+        saturation = std::make_unique<TTreeReaderValue<bool>>(reader, saturation_branch.c_str());
     TTreeReaderArray<float> values(reader, "waveform");
     std::unique_ptr<TTreeReaderValue<bool>> led;
     if (tree->GetBranch("LED_event")) led = std::make_unique<TTreeReaderValue<bool>>(reader, "LED_event");
@@ -318,6 +363,7 @@ void LactRealEventSource::read_waveforms(const std::vector<Long64_t>& rows,
         const int pixel = found->second, gain = *high_gain ? 0 : 1;
         if (camera.valid(gain, pixel) || static_cast<int>(values.GetSize()) != n_samples)
             throw std::runtime_error("Duplicate channel/gain or inconsistent waveform length");
+        if (saturation) camera.saturation_mask(gain, pixel) = **saturation;
         for (int sample = 0; sample < n_samples; ++sample) {
             if (!std::isfinite(values[sample])) throw std::runtime_error("Non-finite measured waveform sample");
             waveform[sample] = values[sample];

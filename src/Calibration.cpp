@@ -75,6 +75,8 @@ void Calibrator::operator()(ArrayEvent& event)
         if (r1_camera->time_offset_ns != 0.0) {
             peak_time.array() += r1_camera->time_offset_ns;
         }
-        event.dl0->add_tel(tel_id, DL0Camera{.image = std::move(charge), .peak_time=std::move(peak_time)});
+        event.dl0->add_tel(tel_id, DL0Camera{.image = std::move(charge),
+                                            .peak_time = std::move(peak_time),
+                                            .saturation_mask = r1_camera->saturation_mask});
     }
 }

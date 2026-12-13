@@ -36,6 +36,8 @@ class DL1Camera
      * 
      */
     Eigen::Vector<bool, -1> mask;
+    // Readout flags are independent of the image cleaning mask.
+    Eigen::Vector<bool, -1> saturation_mask;
 };
 class DL1Event: public BaseTelContainer<DL1Camera>
 {

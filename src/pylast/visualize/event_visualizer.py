@@ -457,6 +457,7 @@ def _selected_image_tel_ids(
             dtype=int,
         )
     if selected.size == 0 and image_level in {
+        "auto", "detector", "image_pe", "true", "truth",
         "simulation",
         "simulation_fake",
         "simulation_fake_clean",
@@ -574,10 +575,22 @@ def _shower(event):
 
 
 def _image_from_event(event, tel_id: int, image_level: str) -> np.ndarray:
-    if image_level == "simulation":
-        if getattr(event, "simulation", None) is None or tel_id not in event.simulation.tels:
+    if image_level in {"detector", "image_pe", "auto", "true", "truth", "simulation"}:
+        cameras = getattr(getattr(event, "simulation", None), "tels", {})
+        cam = cameras.get(tel_id)
+        if image_level in {"true", "truth", "simulation"}:
+            if cam is None:
+                return np.array([], dtype=float)
+            true_pe = getattr(cam, "true_image_pe", None)
+            return _to_numpy(true_pe if true_pe is not None and len(true_pe) else cam.true_image)
+        detector = getattr(cam, "detector_image_pe", None)
+        if detector is not None and len(detector):
+            return _to_numpy(detector)
+        if image_level != "auto":
             return np.array([], dtype=float)
-        return _to_numpy(event.simulation.tels[tel_id].true_image)
+        # Data and non-LACT sources can supply a calibrated image. Never
+        # silently substitute pre-response truth for a missing detector image.
+        image_level = "dl0"
 
     if image_level in {"simulation_fake", "simulation_fake_clean"}:
         if getattr(event, "simulation", None) is None or tel_id not in event.simulation.tels:
@@ -606,12 +619,12 @@ def _image_from_event(event, tel_id: int, image_level: str) -> np.ndarray:
         return image
 
     raise ValueError(
-        "image_level must be one of: simulation, simulation_fake, "
+        "image_level must be one of: auto, detector, truth, simulation, simulation_fake, "
         "simulation_fake_clean, dl0, dl1"
     )
 
 
-def read_event_data(event, tel_geoms: Mapping[int, TelescopeGeometry], image_level: str = "simulation") -> EventData:
+def read_event_data(event, tel_geoms: Mapping[int, TelescopeGeometry], image_level: str = "auto") -> EventData:
     """Extract event metadata and per-telescope images."""
 
     shower = _shower(event)
@@ -649,7 +662,7 @@ def read_event_data(event, tel_geoms: Mapping[int, TelescopeGeometry], image_lev
     )
 
 
-def event_summary(events: Sequence, tel_geoms: Mapping[int, TelescopeGeometry], image_level: str = "simulation"):
+def event_summary(events: Sequence, tel_geoms: Mapping[int, TelescopeGeometry], image_level: str = "auto"):
     """Return simple energy and image-size summary statistics."""
 
     stats = {
@@ -691,7 +704,7 @@ def event_summary(events: Sequence, tel_geoms: Mapping[int, TelescopeGeometry], 
 def find_closest_event(
     events: Sequence,
     tel_geoms: Mapping[int, TelescopeGeometry],
-    image_level: str = "simulation",
+    image_level: str = "auto",
     target_energy: Optional[float] = None,
     target_image_sum: Optional[float] = None,
     target_ntel: Optional[int] = None,
@@ -757,17 +770,17 @@ class EventVisualizer:
         self.edge_color = edge_color
         self.edge_linewidth = edge_linewidth
 
-    def summarize_events(self, events: Sequence, image_level: str = "simulation"):
+    def summarize_events(self, events: Sequence, image_level: str = "auto"):
         return event_summary(events, self.tel_geoms, image_level=image_level)
 
-    def find_closest_event(self, events: Sequence, image_level: str = "simulation", **targets):
+    def find_closest_event(self, events: Sequence, image_level: str = "auto", **targets):
         return find_closest_event(events, self.tel_geoms, image_level=image_level, **targets)
 
     def plot_telescopes(
         self,
         event,
         output_path: Optional[str] = None,
-        image_level: str = "simulation",
+        image_level: str = "auto",
         highlighted_tel_ids: Optional[Iterable[int]] = None,
         core_position: Optional[Sequence[float]] = None,
         include_non_triggered: bool = False,
@@ -1072,7 +1085,7 @@ class EventVisualizer:
         self,
         event,
         output_path: Optional[str] = None,
-        image_level: str = "dl0",
+        image_level: str = "auto",
         include_non_triggered: bool = False,
         show_truth_direction: bool = True,
         show_reco_direction: bool = True,
@@ -1228,7 +1241,7 @@ class EventVisualizer:
         self,
         event,
         output_path: Optional[str] = None,
-        image_level: str = "dl0",
+        image_level: str = "auto",
         show_lhaaso_background: bool = True,
         annotate: bool = True,
         time_field: str = "trigger",
@@ -1560,7 +1573,7 @@ class EventVisualizer:
         self,
         event,
         output_path: Optional[str] = None,
-        image_level: str = "dl0",
+        image_level: str = "auto",
         include_non_triggered: bool = False,
         show_reco: bool = True,
         reconstructor: str = "HillasReconstructor",
@@ -1615,7 +1628,7 @@ class EventVisualizer:
         self,
         event,
         output_path: Optional[str] = None,
-        image_level: str = "dl0",
+        image_level: str = "auto",
         include_non_triggered: bool = False,
         z_max: float = 1200.0,
         show_reco: bool = True,
@@ -1803,7 +1816,7 @@ class EventVisualizer:
         self,
         event,
         output_html: Optional[str] = None,
-        image_level: str = "dl0",
+        image_level: str = "auto",
         include_non_triggered: bool = False,
         z_max: float = 1200.0,
         show_reco: bool = True,
@@ -2063,7 +2076,7 @@ class EventVisualizer:
         self,
         event,
         output_path: Optional[str] = None,
-        image_level: str = "simulation",
+        image_level: str = "auto",
         show_hillas: bool = False,
         only_hillas_tels: bool = False,
         include_non_triggered: bool = False,
@@ -2354,7 +2367,7 @@ class EventVisualizer:
         self,
         event,
         output_path: Optional[str] = None,
-        image_level: str = "simulation",
+        image_level: str = "auto",
         show_hillas: bool = True,
         only_hillas: bool = False,
         only_image: bool = False,
@@ -2486,7 +2499,7 @@ class EventVisualizer:
         output_path: Optional[str] = None,
         show: bool = True,
     ):
-        data = read_event_data(event, self.tel_geoms, image_level="simulation")
+        data = read_event_data(event, self.tel_geoms, image_level="auto")
         tel_ids = sorted(images.keys())
         if masks is not None:
             tel_ids = [tel_id for tel_id in tel_ids if np.max(masks[tel_id]) > 0]
