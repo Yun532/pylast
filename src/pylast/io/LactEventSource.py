@@ -332,6 +332,11 @@ class LactEventSource:
                 )
             ):
                 return
+            # This private file handle is only for the sampling clock. Avoid
+            # re-reading the pixel vectors when exporting waveform timestamps.
+            observations.SetBranchStatus("*", 0)
+            for name in (*required, reference_branch):
+                observations.SetBranchStatus(name, 1)
             for entry in range(observations.GetEntries()):
                 observations.GetEntry(entry)
                 event_id = int(observations.event_id)

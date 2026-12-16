@@ -11,9 +11,26 @@
 
 四种模式都支持 `write_images=False`，此时跳过像素数组和 `dl1_image` 文件，保留图像参数。仅写 `merged` 时也可保留全部像素。
 
-## v0.4 运行与模拟信息
+## v0.5 运行与模拟信息
 
-`run.format_version` 表示文件格式，`reco_version` 表示重建版本。v0.4 在 v0.3 基础上增加 UTC 时间和望远镜指向的赤经、赤纬，保留像素的完整文件含 157 个独立分支。需要追踪 pyLAST 版本时，可在该批生产记录中保存 Git 提交号。
+`run.format_version` 表示文件格式，`reco_version` 表示重建版本。v0.5 保留 v0.4 的 UTC 和指向坐标，更新像素时间定义，保留像素的完整文件含 159 个独立分支。需要追踪 pyLAST 版本时，可在该批生产记录中保存 Git 提交号。
+
+### 相机时间
+
+每个事例的每台望远镜分别以首个切伦科夫光电子到达为 0 ns。三个时间字段的单位都是 ns，独立于观测事例的 Rabbit 时间和 UTC。
+
+| 字段 | 含义 |
+|---|---|
+| `tel_events.time_first_ns` | 原始 `observations.time_first_ns`，即该镜在模拟事例时间轴上的零点，可为负。 |
+| `pixels.peak_time` | 有波形时取最大正振幅所在采样区间的中心时刻。只有积分图像时沿用 LACT_sim 的 `image_time_peak_ns`。两者都减去该镜零点。 |
+| `pixels.mean_time` | 波形提取器在原积分窗口内计算的正振幅加权时间，减去该镜零点。未提供波形加权时间时为空数组。 |
+| `pixels.peak_sample` | 从 0 开始的峰值采样点编号。没有波形和原始峰位编号时为空数组。 |
+
+比较不同望远镜时，按 `run_id, event_id, tel_id` 关联 `tel_events` 和 `pixels`，将各镜的 `time_first_ns` 加回局部时间。拆分版的零点在 DL1，像素时间在 DL1 image。缺少首光电子时刻时，无法换算的时间为 NaN。没有正信号的模拟像素也写 NaN。不要用首个非空像素的峰值代替首个光电子时刻。
+
+例如，采样窗口为 −20 至 +100 ns，间隔为 4 ns，参考时刻为首光电子时，第 0 个采样中心为 −18 ns，第 5 个为 +2 ns。换零点不改变积分、清洗和重建，也不截去负值。
+
+读取旧文件时先检查版本。v0.4 中 1115 波形样例的 `peak_time` 是模拟事例时间轴上的加权时间，对应 v0.5 的 `mean_time + time_first_ns`。0803 无波形样例的旧 `peak_time` 对应 v0.5 的 `peak_time + time_first_ns`。
 
 | run 分支 | 来源 |
 | --- | --- |

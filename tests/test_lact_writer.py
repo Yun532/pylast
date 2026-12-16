@@ -32,6 +32,24 @@ OPTIONS = dict(run_id=444, subrun_id=2, reco_version="v3")
 STEM = "run000444.0002"
 
 
+def test_camera_clock_in_split_merged_and_user(source, tmp_path):
+    sim = event(11)
+    sim.simulation = NS(shower=NS(alt=1.2, az=.4))
+    sim.dl0 = NS(tels={7: NS(image=[4., 0.], peak_time=[-57., np.nan])})
+    sim.r1 = NS(tels={7: NS(waveform=np.array([[0., 3., 1.], [0., 0., 0.]]))})
+    source.get_observation_timing = lambda eid: {7: dict(time_first_ns=-60., reference_time_ns=-60.)}
+    source.get_waveform_timing = lambda eid, tid: dict(time_centers_ns=[-2., 2., 6.])
+    with LactDataWriter(source, tmp_path, output_mode="all", **OPTIONS) as writer:
+        writer(sim)
+    for product in ("dl1_image", "merged", "user"):
+        with uproot.open(writer.paths[product]) as root:
+            np.testing.assert_equal(root["pixels/peak_time"].array()[0].to_numpy(), [2., np.nan])
+            np.testing.assert_equal(root["pixels/mean_time"].array()[0].to_numpy(), [3., np.nan])
+    for product in ("dl1", "merged", "user"):
+        with uproot.open(writer.paths[product]) as root:
+            assert root["tel_events/time_first_ns"].array().to_list() == [-60.]
+
+
 def test_all_modes_preserve_rejected_mono_and_filter_led(source, tmp_path):
     mono = event(11)
     # Native mono validity can track final acceptance even for a finite reconstruction.
@@ -304,7 +322,7 @@ def test_run_metadata_and_readout_counts(source, tmp_path):
     with uproot.open(writer.paths["merged"]) as root:
         run = root["run"].arrays(library="np")
         assert {"software", "software_commit"}.isdisjoint(run)
-        assert run["format_version"][0] == "0.4"
+        assert run["format_version"][0] == "0.5"
         assert run["atmosphere"][0] == "profile.dat"
         assert run["mc_corsika_version"][0] == "7.7410"
         assert run["mc_lact_sim_version"][0] == "v1-4-g75b5fc3-dirty"

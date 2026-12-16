@@ -224,7 +224,7 @@ class LactDataWriter:
                 run.setdefault("mc_particle", _PRIMARY.get(primary, str(primary)))
         else:
             row.update(_time(event, run))
-        images, pixels = image_rows(event, write_images=self._images)
+        images, pixels = image_rows(event, write_images=self._images, source=self._source)
         row["n_images"] = len(images)
         row["n_images_valid"] = sum(int(im["image_valid"]) for im in images.values())
         reco, estimates, info = reco_rows(event, result, n_valid=row["n_images_valid"], **self._methods)

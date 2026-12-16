@@ -111,13 +111,43 @@ def _peak_sample(c1, r1, dl0):
     return result
 
 
-def _pixels(dl1, dl0, mc, r1, c1):
+def _pixel_times(dl1, dl0, r1, c1, timing, axis):
+    """Keep native DL0/DL1 untouched. ROOT camera times share the first p.e. as zero."""
+    first = timing.get("time_first_ns", math.nan)
+    # Subtract in double precision before casting to the ROOT vector type.
+    extracted = _vector(dl0, "peak_time", np.float64)
+    if not extracted.size:
+        extracted = _vector(dl1, "peak_time", np.float64)
+    relative = (extracted - first).astype(np.float32)
+    if axis is None:
+        # Integrated LACT_sim images carry the producer's sampled peak, not
+        # a waveform centroid. Measured C1 can supply a sample without a clock.
+        return _peak_sample(c1, r1, dl0), relative, np.empty(0, np.float32)
+
+    wave = np.asarray(r1.waveform)
+    if wave.ndim != 2 or not wave.shape[1]:
+        raise ValueError("Expected a pixel by sample waveform")
+    index = wave.argmax(axis=1)
+    signal = wave[np.arange(len(index)), index] > 0
+    sample = np.where(signal, index, np.nan).astype(np.float32)
+    peak = np.full(len(index), np.nan, dtype=np.float32)
+    centers = np.asarray(axis.get("time_centers_ns", ()), dtype=np.float64)
+    if centers.size:
+        if centers.shape != (wave.shape[1],):
+            raise ValueError("Waveform time axis and sample count disagree")
+        # Centers include the pre-trigger window. Their origin may be the
+        # first p.e., image mean, or another camera reference.
+        reference = timing.get("reference_time_ns", axis.get("reference_time_ns", math.nan))
+        peak[signal] = centers[index[signal]] + (reference - first)
+    # The native waveform extractor reports the weighted mean in peak_time.
+    return sample, peak, relative
+
+
+def _pixels(dl1, dl0, mc, r1, c1, timing, axis):
     charge = _vector(dl1, "image")
     if not charge.size:
         charge = _vector(dl0, "image")
-    peak_time = _vector(dl1, "peak_time")
-    if not peak_time.size:
-        peak_time = _vector(dl0, "peak_time")
+    sample, peak, mean = _pixel_times(dl1, dl0, r1, c1, timing, axis)
     # A DL0-only camera contributes no pixels to a DL1 image. A parameter-only
     # DL1 row, however, cannot tell us which pixels were retained.
     clean = np.zeros(charge.size, dtype=bool) if dl1 is None else _vector(dl1, "mask", bool)
@@ -129,13 +159,13 @@ def _pixels(dl1, dl0, mc, r1, c1):
         if saturated.size:
             break
     return dict(
-        charge=charge, peak_time=peak_time, peak_sample=_peak_sample(c1, r1, dl0),
+        charge=charge, peak_time=peak, mean_time=mean, peak_sample=sample,
         clean_mask=clean, saturation_mask=saturated,
         mc_charge=truth,
     )
 
 
-def image_rows(event, *, write_images):
+def image_rows(event, *, write_images, source=None):
     """Return DL1 scalars and optional pixel vectors keyed by native telescope ID."""
     dl1 = getattr(getattr(event, "dl1", None), "tels", {})
     dl0 = getattr(getattr(event, "dl0", None), "tels", {})
@@ -143,25 +173,34 @@ def image_rows(event, *, write_images):
     simulation = getattr(getattr(event, "simulation", None), "tels", {})
     r1 = getattr(getattr(event, "r1", None), "tels", {})
     c1 = getattr(getattr(event, "c1", None), "tels", {}) if write_images else {}
+    get_timing = getattr(source, "get_observation_timing", None)
+    get_axis = getattr(source, "get_waveform_timing", None)
+    timings = get_timing(int(event.event_id)) if get_timing else {}
+    simulated = getattr(event, "simulation", None) is not None
     images, pixels = {}, {}
     for tel_id in sorted(dl1.keys() | dl0.keys()):
+        timing = timings.get(tel_id, {})
         camera, calibrated = dl1.get(tel_id), dl0.get(tel_id)
         direction, mc = pointing.get(tel_id), simulation.get(tel_id)
         row = _parameters(camera)
         row.update(
+            time_first_ns=timing.get("time_first_ns", math.nan),
             tel_pointing_alt=math.degrees(getattr(direction, "altitude", math.nan)),
             tel_pointing_az=math.degrees(getattr(direction, "azimuth", math.nan)) % 360,
             mc_intensity=getattr(mc, "true_image_sum_pe", getattr(mc, "true_image_sum", math.nan)),
             mc_impact=getattr(mc, "impact_parameter", math.nan),
             saturated=-1,
         )
-        for source in (camera, calibrated, r1.get(tel_id), mc):
-            flag = getattr(source, "is_saturated", None)
+        for level in (camera, calibrated, r1.get(tel_id), mc):
+            flag = getattr(level, "is_saturated", None)
             if flag is not None:
                 row["saturated"] = int(flag)
                 break
         if write_images:
-            pix = _pixels(camera, calibrated, mc, r1.get(tel_id), c1.get(tel_id))
+            axis = None
+            if simulated and getattr(r1.get(tel_id), "waveform", None) is not None:
+                axis = get_axis(int(event.event_id), tel_id) if get_axis else {}
+            pix = _pixels(camera, calibrated, mc, r1.get(tel_id), c1.get(tel_id), timing, axis)
             if len({values.size for values in pix.values() if values.size}) > 1:
                 raise ValueError(f"Inconsistent pixel vector lengths for telescope {tel_id}")
             if pix["saturation_mask"].size:
