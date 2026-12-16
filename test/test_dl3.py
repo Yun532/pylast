@@ -165,6 +165,34 @@ def test_pointing_to_icrs_roundtrip_and_real_exposure(tmp_path):
         assert not events.header["IRFAVAIL"] and events.header["DL3STAT"] == "EVENTS_ONLY"
 
 
+def test_monoscopic_site_applies_only_to_lact_and_is_not_published(tmp_path):
+    uproot = pytest.importorskip("uproot")
+    item = row()
+    item.update(KM2A_ALT=item["ALT"], KM2A_AZ=item["AZ"])
+    meta = observation()
+    telescope = EarthLocation.from_geodetic(112.45678, 32.98765, 4455.)
+    site = meta["location"]
+    expected = {}
+    for prefix, loc in (("", telescope), ("POINTING_", telescope), ("KM2A_", site)):
+        expected[prefix] = SkyCoord(alt=item[prefix + "ALT"] * u.deg, az=item[prefix + "AZ"] * u.deg,
+                                    frame=AltAz(obstime=epoch(), location=loc, pressure=0*u.hPa)).icrs
+    paths = [dl3.write_dl3_events([item], tmp_path / ("private" + ext), obs_id=OBS_ID,
+                                  telescope_location=telescope, **meta) for ext in (".fits", ".root")]
+    with fits.open(paths[0]) as hdus, uproot.open(paths[1]) as root:
+        for group, prefix, suffix in (("EVENTS", "", ""), ("POINTING", "POINTING_", "_PNT"),
+                                      ("EVENTS", "KM2A_", "")):
+            header = hdus[group].header
+            assert header["GEOLON"] == pytest.approx(100.)
+            assert header["GEOLAT"] == pytest.approx(30.)
+            assert header["SKYREF"] == "TELESCOPE"
+            for axis in ("ra", "dec"):
+                key = ("KM2A_" if prefix == "KM2A_" else "") + axis.upper() + suffix
+                value = getattr(expected[prefix], axis).deg
+                assert hdus[group].data[key][0] == pytest.approx(value, abs=1e-7)
+                assert root[f"{group}/{key}"].array()[0] == pytest.approx(value, abs=1e-7)
+        assert "112.45678" not in str(root["metadata"]) and "32.98765" not in str(root["metadata"])
+
+
 def test_tracking_pointing_mean_uses_each_rows_own_time(tmp_path):
     location = observation()["location"]
     fixed = SkyCoord(ra=42 * u.deg, dec=75 * u.deg, frame="icrs")

@@ -150,10 +150,12 @@ def event_to_dl3_row(event, prediction, *, obs_id, geometry_name, energy_name):
 def write_dl3_events(rows, filename, *, obs_id, location=None, reference_time=None,
                      gti=None, livetime=None, observation_mode=None,
                      accepted_only=True, preview=False, overwrite=False, provenance=None,
-                     image_rows=None):
+                     image_rows=None, telescope_location=None):
     """Write one observation's scalar events to FITS or a flat ROOT EVENTS tree.
 
-    ``location`` is a scalar Astropy EarthLocation; azimuth is north through east.
+    ``location`` is the array center. A single-telescope observation may pass
+    ``telescope_location`` for LACT sky transforms only. Both are scalar Astropy
+    EarthLocations. The header and external arrays retain the array center.
     ``gti`` is an Astropy Time array of shape (N, 2), with true good-time starts
     and stops. ``livetime`` is dead-time-corrected seconds. Neither quantity is
     inferred from event timestamps. ``observation_mode`` is POINTING or DRIFT.
@@ -226,6 +228,12 @@ def write_dl3_events(rows, filename, *, obs_id, location=None, reference_time=No
     if location is not None and (not isinstance(location, EarthLocation) or not location.isscalar
                                  or not all(np.isfinite(value.to_value(u.m)) for value in location.geocentric)):
         raise ValueError("location must be a finite scalar EarthLocation")
+    if telescope_location is not None and (
+            location is None or not isinstance(telescope_location, EarthLocation)
+            or not telescope_location.isscalar
+            or not all(np.isfinite(v.to_value(u.m)) for v in telescope_location.geocentric)):
+        raise ValueError("telescope_location requires an array center and a finite scalar EarthLocation")
+    sky_location = location if telescope_location is None else telescope_location
 
     times = Time(np.asarray(table["RABBIT_TIME"], dtype=float),
                  np.asarray(table["RABBIT_TICK"], dtype=float) * 8e-9,
@@ -297,7 +305,7 @@ def write_dl3_events(rows, filename, *, obs_id, location=None, reference_time=No
         with iers.conf.set_temp("auto_download", False):
             sky = SkyCoord(alt=np.asarray(table["ALT"])[finite] * u.deg,
                            az=np.asarray(table["AZ"])[finite] * u.deg,
-                           frame=AltAz(obstime=times[finite], location=location, pressure=0 * u.hPa)).icrs
+                           frame=AltAz(obstime=times[finite], location=sky_location, pressure=0 * u.hPa)).icrs
         table["RA"][finite], table["DEC"][finite] = sky.ra.deg, sky.dec.deg
     for detector in ("KM2A", "WCDA"):
         alt_key, az_key = f"{detector}_ALT", f"{detector}_AZ"
@@ -334,6 +342,8 @@ def write_dl3_events(rows, filename, *, obs_id, location=None, reference_time=No
         "PYLSCHEM": "1.0", "EXTTIME": "LACT_EVENT",
         "EXTUSED": any(np.any(table[key]) for key in ("KM2A_USED_IN_RECO", "WCDA_USED_IN_RECO") if key in table.colnames),
     }
+    if telescope_location is not None:
+        header["SKYREF"] = "TELESCOPE"
     if any(f"{detector}_CORE_EAST" in table.colnames for detector in ("KM2A", "WCDA")):
         header["EXTGFRM"] = "LHAASO_ARRAY_MAP"
     if observation_mode is not None:
@@ -359,7 +369,7 @@ def write_dl3_events(rows, filename, *, obs_id, location=None, reference_time=No
     if location is not None:
         with iers.conf.set_temp("auto_download", False):
             pnt = SkyCoord(alt=pointing_alt * u.deg, az=pointing_az * u.deg,
-                           frame=AltAz(obstime=pointing_times, location=location, pressure=0 * u.hPa)).icrs
+                           frame=AltAz(obstime=pointing_times, location=sky_location, pressure=0 * u.hPa)).icrs
         x, y, z = np.mean(pnt.cartesian.xyz.value, axis=1)
         header.update(RA_PNT=float(np.degrees(np.arctan2(y, x)) % 360),
                       DEC_PNT=float(np.degrees(np.arctan2(z, np.hypot(x, y)))))
@@ -398,7 +408,7 @@ def write_dl3_events(rows, filename, *, obs_id, location=None, reference_time=No
     table = table[first + [name for name in table.colnames if name not in first]]
     table.meta = header
     common = {key: header[key] for key in ("OBS_ID", "MJDREFI", "MJDREFF", "TIMEUNIT", "TIMESYS", "TIMEREF")}
-    common.update({key: header[key] for key in ("GEOLON", "GEOLAT", "ALTITUDE", "SITEAPP", "SITENAME", "SITESRC", "RADECSYS")
+    common.update({key: header[key] for key in ("GEOLON", "GEOLAT", "ALTITUDE", "SITEAPP", "SITENAME", "SITESRC", "RADECSYS", "SKYREF")
                    if key in header})
     pointing_table = pointing_table[np.argsort(pointing_table["TIME"], kind="stable")]
     pointing_table.meta = dict(common, HDUCLASS="GADF", HDUCLAS1="POINTING", HDUVERS="0.3", PNTSRC="EVENTS")

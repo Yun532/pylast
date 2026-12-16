@@ -1,5 +1,7 @@
 """Flat LACT ROOT schema. Each branch has one owner, one ROOT type and a user flag."""
 
+FORMAT_VERSION = "0.4"
+
 # Section -> tree -> ordered branch specifications.  A leading * retains a
 # branch in the compact user file. Types are ROOT leaf codes, strings or vectors.
 SCHEMA = {
@@ -26,7 +28,8 @@ SCHEMA = {
             *mc_viewcone_max/F mc_nsb/str
         """,
         "events": """
-            *time_ns/L *time/D is_led/B *pointing_alt/F *pointing_az/F *n_images/S *n_images_valid/S
+            *time_ns/L *time/D *mjd_utc/D is_led/B
+            *pointing_alt/F *pointing_az/F *pointing_ra/F *pointing_dec/F *n_images/S *n_images_valid/S
             *mc_energy/F *mc_alt/F *mc_az/F *mc_core_x/F *mc_core_y/F mc_h_first_int/F
             mc_x_max/F mc_shower_id/L mc_array_id/I mc_area_weight_m2/D
         """,

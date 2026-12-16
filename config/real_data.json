@@ -1,4 +1,12 @@
 {
+  "site": {
+    "name": "LACT array center",
+    "longitude_deg": 100.1387944444,
+    "latitude_deg": 29.3576555556,
+    "height_m": 4410.0,
+    "approximate": true,
+    "source": "LACT array reference position"
+  },
   "source": {
     "tel_id": 0,
     "focal_length_m": 8.0,

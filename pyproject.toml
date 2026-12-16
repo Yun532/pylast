@@ -45,6 +45,7 @@ minimum-version = "0.4"
 # modules in wheels alongside the compiled nanobind extensions.
 wheel.packages = ["src/pylast"]
 wheel.exclude = [
+    "**/telescope_coordinates.csv",
     "pylast/model/**", "pylast/models/**", "**/model_bundle/**",
     "**/*.joblib", "**/*.pkl", "**/*.pickle", "**/*.onnx",
     "**/*.pt", "**/*.pth", "**/*.h5", "**/*.hdf5",
@@ -58,6 +59,7 @@ wheel.py-api = "cp312"
 # Trained models are external private deployment assets, never source artifacts.
 sdist.include = ["src/pylast/visualize/data/*"]
 sdist.exclude = [
+    "pylast-assets/**", "**/telescope_coordinates.csv",
     "model/**", "models/**", "model_bundle/**", "models_local/**",
     "**/*.joblib", "**/*.pkl", "**/*.pickle", "**/*.onnx",
     "**/*.pt", "**/*.pth", "**/*.h5", "**/*.hdf5",

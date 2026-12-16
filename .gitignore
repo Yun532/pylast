@@ -1062,6 +1062,8 @@ build*/
 /model_bundle/
 /model_bundle_v*/
 /models_local/
+/pylast-assets/
+telescope_coordinates.csv
 /src/pylast/model/
 *.joblib
 *.pkl

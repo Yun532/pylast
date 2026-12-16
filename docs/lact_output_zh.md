@@ -11,9 +11,9 @@
 
 四种模式都支持 `write_images=False`，此时跳过像素数组和 `dl1_image` 文件，保留图像参数。仅写 `merged` 时也可保留全部像素。
 
-## v0.3 运行与模拟信息
+## v0.4 运行与模拟信息
 
-`run.format_version` 表示文件格式，`reco_version` 表示重建版本。v0.3 移除 `software` 和 `software_commit`。需要追踪 pyLAST 版本时，可在该批生产记录中保存 Git 提交号。保留像素的完整文件含 154 个独立分支。
+`run.format_version` 表示文件格式，`reco_version` 表示重建版本。v0.4 在 v0.3 基础上增加 UTC 时间和望远镜指向的赤经、赤纬，保留像素的完整文件含 157 个独立分支。需要追踪 pyLAST 版本时，可在该批生产记录中保存 Git 提交号。
 
 | run 分支 | 来源 |
 | --- | --- |
@@ -29,18 +29,24 @@
 下面沿用已经创建的实测读取器 `source`、标定器 `calibrator`、图像处理器 `image_processor` 和 `PortableMonoReconstructor` 实例 `mono`。示例假设这台望远镜的内部编号为 0。
 
 ```python
-from pylast.io import LactDataWriter
+import json
 from pathlib import Path
+from astropy.coordinates import EarthLocation
+from pylast.io import LactDataWriter
 
+# 从 pylast 仓库根目录读取阵列中心。
+obs = json.loads(Path("config/real_data.json").read_text(encoding="utf-8"))["site"]
+site = EarthLocation.from_geodetic(obs["longitude_deg"], obs["latitude_deg"], obs["height_m"])
 # calibration_file 与创建 LactRealCalibrator 时传入的 LED 文件一致。
 metadata = dict(
+    site_approximate=obs["approximate"],
     calib_version=Path(calibration_file).name,
     cut_version=f"{mono.runtime.manifest['candidate_id']}/{mono.group}/{mono.branch}",
 )
 
 with LactDataWriter(
     source, "output", output_mode="merged", write_images=True,
-    run_id=444, subrun_id=1, reco_version="mono_v3", metadata=metadata,
+    run_id=444, subrun_id=1, reco_version="mono_v3", location=site, metadata=metadata,
 ) as writer:
     for event in source:
         calibrator(event)
@@ -55,9 +61,50 @@ print(writer.paths["merged"])
 
 单台模型的返回表保留了方向、能量、分类分数和各项切选结果。即使最终未通过选择，也保留有效的重建值。若使用配置了单台模型的 `ShowerProcessor`，先调用 `processor(event)`，再传入本次的 `processor.last_portable_mono_result`。
 
-- 需要 RA、Dec 时给构造函数传入 `location`（Astropy 的 `EarthLocation`）。采用近似站址时另传 `metadata={"site_approximate": True}`。缺站址或缺事件时间时坐标留为 NaN。
-- 实测 `time_ns` 为 TAI 纳秒整数，保留 8 ns 的 Rabbit 时钟精度。`time` 是相对 `run.mjd_ref` 的 TAI 秒。分片跨天时可通过 `metadata={"mjd_ref": ...}` 指定统一零点。
-- `peak_sample` 取所选增益的采样点序号。eventShow 无 R1 时用 DL0 电荷与两路 C1 标定结果逐像素精确匹配。两路无法区分且峰位不同时该像素写 NaN。缺采样周期时不要由序号推算 `peak_time`。
+`peak_sample` 取所选增益的采样点序号。eventShow 无 R1 时用 DL0 电荷与两路 C1 标定结果逐像素精确匹配。两路无法区分且峰位不同时该像素写 NaN。缺采样周期时不要由序号推算 `peak_time`。
+
+## 单台和阵列的坐标
+
+阵列中心采用东经 100.1387944444°、北纬 29.3576555556°、高度 4410 m。多台重建始终使用阵列中心。显式传入的 `location` 指定中心。省略时，实测 ROOT 优先读取输入 `run` 的有效 `site_lon/site_lat/site_alt`，缺失时使用默认中心。
+
+单台重建默认按 `telescopes` 树中的 `tel_id` 或 `telescope_id` 匹配 `longitude_deg`、`latitude_deg` 和可选的 `height_m`。缺少逐台经纬度则使用阵列中心。缺少高度则沿用中心高度。程序不会在本机搜索 CSV。
+
+如需使用自己的表，可向 `LactDataWriter` 传入以下两个可选参数。设备名由观测记录确定，即使文件复用同一内部编号也能选对设备。
+
+```python
+telescope_coordinates=Path("/path/to/telescope_coordinates.csv"),
+telescope_names={source.telescope_id: device_name},
+```
+
+CSV 用 `latitude_deg,longitude_deg` 表示北纬和东经，可选填 `height_m`。至少提供 `telescope_name` 或 `tel_id` 一列作为键。数字编号必须与数据源内部编号一致。传入设备名时按名称查 CSV，未指定名称才按内部编号查。若输入 ROOT 已有相同设备名和有效经纬度，直接沿用。其余情况依次使用指定的 CSV、ROOT 对应编号的坐标和阵列中心。
+
+`run.site_*` 仅记录阵列中心。逐台经纬度和 CSV 路径不写入 ROOT。原有 `telescopes.pos_x/pos_y/pos_z` 仍为阵列局部位置，参与几何重建。
+
+## 事例时间与指向
+
+以下字段都在 `events` 树里。合并版和精简版同时包含 DL1 和 DL2 两组字段。
+
+| 拆分文件 | 分支 | 含义 |
+| --- | --- | --- |
+| DL1 | `time_ns` | TAI 纳秒整数，等于 `RabbitTime × 10⁹ + Rabbittime × 8`，保留 8 ns 计数精度 |
+| DL1 | `time` | 相对 `run.mjd_ref` 的 TAI 秒。跨天分片可通过 `metadata={"mjd_ref": ...}` 统一零点 |
+| DL1 | `mjd_utc` | 事例的 UTC 修正儒略日，单位为天，Double_t |
+| DL1 | `pointing_alt`、`pointing_az` | 望远镜指向的高度角和方位角，单位为度 |
+| DL1 | `pointing_ra`、`pointing_dec` | 事例时刻指向的 ICRS 赤经、赤纬，单位为度，Float_t |
+| DL2 | `ra`、`dec` | 事例重建方向的 ICRS 赤经、赤纬，单位为度 |
+
+写文件时把 `time_ns` 拆为整秒和秒内部分，由 Astropy 的 `unix_tai` 转为 UTC。2026 年 2 月这批观测的 TAI 比 UTC 快 37 秒。读取 `mjd_utc` 时无需再减 37 秒。高精度联合匹配使用 `time_ns`。
+
+对有时间戳的实测事例，原始 `eventShow` 两个 Rabbit 分支可以用整数运算精确还原。保留 `time_ns` 的 int64 类型，避免先转为浮点秒。
+
+```python
+RabbitTime, ns_in_second = divmod(time_ns, 1_000_000_000)
+Rabbittime = ns_in_second // 8
+```
+
+指向和重建方向共用事例时间与站址，按无折射的 AltAz 转到 ICRS。缺少站址时仍可写入 UTC。缺少指向时指向坐标为 NaN，未重建的事例仍可保留指向。模拟或缺少时间戳时三列新字段均为 NaN。
+
+时间和指向只描述各事例。计算 TS 图和能谱还需有效观测时间段（GTI）、实际活时间、与重建和切选匹配的仪器响应及背景估计。
 
 ## 多台模拟
 

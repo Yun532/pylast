@@ -10,7 +10,8 @@ import numpy as np
 from ._lact_images import image_rows, telescope_rows
 from ._lact_reco import reco_rows
 from ._lact_root import RootProduct
-from ._lact_schema import MODES, branches
+from ._lact_schema import FORMAT_VERSION, MODES, branches
+from .telescope_locations import TelescopeLocations
 
 
 _DAY_NS = 86_400_000_000_000
@@ -61,20 +62,34 @@ def _time(event, run):
     return {"time_ns": ns, "time": (ns - (ref - 40587) * _DAY_NS) / 1e9}
 
 
-def _icrs(row, location):
-    if not row["time_ns"] or not math.isfinite(row["alt"]) or not math.isfinite(row["az"]):
+def _set_utc_and_icrs(row, location):
+    """Use the same Rabbit instant for UTC, telescope pointing and shower direction."""
+    if not row["time_ns"]:
         return
     from astropy import units as u
     from astropy.coordinates import AltAz, SkyCoord
     from astropy.time import Time
     from astropy.utils import iers
 
+    # Keep the subsecond part separate until Astropy converts TAI to UTC.
     seconds, ns = divmod(row["time_ns"], 1_000_000_000)
-    time = Time(seconds, ns / 1e9, format="unix_tai", scale="tai")
     with iers.conf.set_temp("auto_download", False):
-        sky = SkyCoord(alt=row["alt"] * u.deg, az=row["az"] * u.deg,
+        time = Time(seconds, ns / 1e9, format="unix_tai", scale="tai")
+        row["mjd_utc"] = time.utc.mjd
+        if location is None:
+            return
+
+        # The pointing is still meaningful for LED and unreconstructed events.
+        prefixes = [p for p in ("pointing_", "")
+                    if math.isfinite(row[p + "alt"]) and math.isfinite(row[p + "az"])]
+        if not prefixes:
+            return
+        sky = SkyCoord(alt=[row[p + "alt"] for p in prefixes],
+                       az=[row[p + "az"] for p in prefixes], unit=u.deg,
                        frame=AltAz(obstime=time, location=location, pressure=0*u.hPa)).icrs
-    row.update(ra=sky.ra.deg, dec=sky.dec.deg)
+        for prefix, ra, dec in zip(prefixes, sky.ra.deg, sky.dec.deg):
+            row[prefix + "ra"] = ra
+            row[prefix + "dec"] = dec
 
 
 class LactDataWriter:
@@ -84,15 +99,18 @@ class LactDataWriter:
     filters LED events. Set write_images=False to omit the pixels tree.
     Call writer(event, result) once per event, in increasing event_id order.
     The optional result is the mono or stereo reconstruction for that event.
-    Use an Astropy EarthLocation for measured ICRS coordinates. Optional
-    metadata supplies run fields such as cleaning, calib_version and model_hash.
+    location is the array center, never the private per-telescope position.
+    telescope_coordinates optionally names a CSV for measured mono directions.
+    telescope_names maps internal IDs to physical names in coordinate tables.
+    Optional metadata supplies fields such as cleaning, calib_version and model_hash.
     Use a context manager or call close() to finish and publish the files.
     """
 
     def __init__(self, source, output_dir, *, output_mode="split", reco_version="native",
                  write_images=True, run_id=None, subrun_id=1, overwrite=False,
                  geometry_name=None, energy_name=None, particle_name=None,
-                 location=None, metadata=None, data_type=None, hillas_config=None):
+                 location=None, metadata=None, data_type=None, hillas_config=None,
+                 telescope_coordinates=None, telescope_names=None):
         if output_mode not in MODES:
             raise ValueError(f"output_mode must be one of {tuple(MODES)}")
         if not reco_version or reco_version in (".", "..") or any(c in reco_version for c in "/\\:"):
@@ -113,13 +131,15 @@ class LactDataWriter:
         self._images = write_images
         self._overwrite = overwrite
         self._location = location
+        self._coordinate_file = telescope_coordinates
+        self._telescope_names = telescope_names
         self._data_type = data_type
         self._run_id = run_id
         self._input_run = self._last_id = self._stage = None
         self._files = {}
         self._closed = False
         self.paths = {}
-        self._run = dict(subrun_id=int(subrun_id), format_version="0.3",
+        self._run = dict(subrun_id=int(subrun_id), format_version=FORMAT_VERSION,
                          created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                          input_files=str(getattr(source, "input_filename", "")), reco_version=reco_version)
         self._metadata = dict(metadata or {})
@@ -128,15 +148,13 @@ class LactDataWriter:
             "data_type", "created", "reco_version", "site_lon", "site_lat", "site_alt"}
         if self._metadata.keys() - allowed:
             raise ValueError(f"Unsupported run metadata: {sorted(self._metadata.keys() - allowed)}")
-        if location is not None:
-            self._run.update(site_lon=float(location.lon.deg), site_lat=float(location.lat.deg),
-                             site_alt=float(location.height.to_value("m")))
 
     def _start(self):
         import ROOT
 
         run = self._run
         run.update(run_id=self._run_id, data_type=self._data_type)
+        center = self._location
         if self._data_type == "mc":
             run.update(_mc_config(getattr(self._source, "simulation_config", None)))
             if hasattr(self._source, "simulation_metadata"):
@@ -144,6 +162,14 @@ class LactDataWriter:
             run["mjd_ref"] = 0
         else:
             run["mc_n_thrown"] = 0
+            self._sites = TelescopeLocations(self._source, center, telescope_coordinates=self._coordinate_file,
+                                             telescope_names=self._telescope_names)
+            center = self._sites.center
+            if self._sites.default_center:
+                run["site_approximate"] = True
+        if center is not None:
+            run.update(site_lon=float(center.lon.deg), site_lat=float(center.lat.deg),
+                       site_alt=float(center.height.to_value("m")))
         atm = getattr(self._source, "atmosphere_model", None)
         if atm is not None:
             run.update(atmosphere=atm.input_filename, atm_alt=np.asarray(atm.alt_km)*1000, atm_depth=atm.thick)
@@ -208,9 +234,12 @@ class LactDataWriter:
             if run.get(name) and run[name] != value:
                 raise ValueError(f"Inconsistent {name} within a run fragment")
             run[name] = value
+        mono_id = reco.pop("_mono_tel_id", None)
+        if reco.pop("_unreconstructed", False) and len(self._sizes) == 1:
+            mono_id = next(iter(self._sizes))
         row.update(reco)
-        if sim is None and self._location is not None:
-            _icrs(row, self._location)
+        if sim is None:
+            _set_utc_and_icrs(row, self._sites.for_telescope(mono_id))
         tel_rows, pix_rows = [], []
         for tid, image in images.items():
             if tid not in self._sizes:

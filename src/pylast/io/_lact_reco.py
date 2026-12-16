@@ -296,6 +296,14 @@ def reco_rows(event, result, *, geometry_name=None, energy_name=None, particle_n
             if t["used_in_pid"] == 1 and pname in ("ParticleClassifier", "MLParticleClassifier"):
                 t["tel_gammaness"] = _gamma(getattr(cam, "estimate_hadroness", None))
         tel_rows[int(tid)] = t
+    # Internal selection for the writer only. A one-camera stereo failure is
+    # still an array result, even when the event contains just one image.
+    if mono:
+        row["_mono_tel_id"] = tel
+    elif not hybrid and (gname in _MONO or gname == "HybridDirection") and len(used["direction"] or ()) == 1:
+        row["_mono_tel_id"] = next(iter(used["direction"]))
+    elif not r and gname is None and len(cameras) <= 1:
+        row["_unreconstructed"] = True
     info = {"reco_method": " + ".join(name for name in names if name)}
     if mono and r.get("model_manifest_sha256"):
         info["model_hash"] = r["model_manifest_sha256"]

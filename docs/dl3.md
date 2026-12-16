@@ -171,10 +171,12 @@ manifest 保存实际行数、外部匹配状态计数、缺项、外部源 prov
 当前参照配置与标定/映射/指向文件也记录来源；当前配置不冒充已留档的历史配置。
 具体模型、清理条件和训练域限制以原试跑 summary 为准。
 
-配置文件 real_data_plot/dl3_observation.json 当前使用获准的公共 LHAASO 近似台址：
-东经 100.1387944444°、北纬 29.3576555556°、高度 4410 m。
-SITEAPP=True 和来源记录保留近似性质，未声称这是 LACT1 精确椭球高。
-确认真实台址、GTI、活时间和模式后修改配置；本导出器仍不会凭空产生 IRF。
+实测 ROOT 样例和批量 FITS 读取 `config/real_data.json` 的 `site`。阵列中心为
+东经 100.1387944444°、北纬 29.3576555556°、高度 4410 m。高程基准尚未确认，保留 `SITEAPP=True`。
+单台观测可给 `write_dl3_events` 传入 `telescope_location`，按该镜位置计算 LACT 的 RA、Dec 和指向，
+此时 `SKYREF=TELESCOPE`。文件头中的 `GEOLON/GEOLAT/ALTITUDE` 和 KM2A、WCDA 天球坐标仍用阵列中心。
+多台重建仅传 `location`。逐台位置表不应放入 `provenance`。
+查看历史文件时以各自文件头的 `GEOLON`、`GEOLAT`、`ALTITUDE` 和 `SITESRC` 为准。
 
 生成并执行字段浏览 notebook / HTML：
 
