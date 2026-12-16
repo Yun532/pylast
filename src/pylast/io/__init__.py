@@ -1,6 +1,7 @@
 from .SimtelEventSource import SimtelEventSource
 from .LactEventSource import LactEventSource
 from .LactRealEventSource import LactRealEventSource, LACT1EventSource
+from .LactDataWriter import LactDataWriter
 from ..helper import DataWriter, RootEventSource
 from .dl3 import event_to_dl3_row, write_dl3_events
 from .dl3_images import event_to_dl3_image_rows

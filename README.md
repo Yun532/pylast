@@ -22,6 +22,13 @@ The mapping from LACT_sim ROOT/HDF5 fields to pyLAST data levels and plotting
 interfaces is documented in
 [`docs/lact_sim_data_levels_zh.md`](docs/lact_sim_data_levels_zh.md).
 
+## LACT ROOT output
+
+Use `pylast.io.LactDataWriter` with `output_mode="split"`, `"merged"`, `"user"`
+or `"all"` to write DL1 and DL2 directly from processed events. See the
+[measured and simulated examples](docs/lact_output_zh.md). This optional
+writer requires PyROOT. The existing native `DataWriter` is unchanged.
+
 ## LACT event reconstruction notebooks
 
 - [`notebooks/lact_event_reconstruction_no_nsb.ipynb`](notebooks/lact_event_reconstruction_no_nsb.ipynb): complete LACT_sim-style event visualization and reconstruction without NSB.

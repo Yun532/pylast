@@ -1,4 +1,26 @@
+from hashlib import sha256
+import re
+
 from ..helper import LactEventSource as _NativeLactEventSource
+
+
+def _simulation_metadata(producer_version, expanded_config):
+    """Identify LACT_sim and its settings, independent of individual file paths."""
+    attrs = {}
+    version = producer_version.strip()
+    if version.lower() not in {"", "source-tree", "unknown"}:
+        attrs["mc_lact_sim_version"] = version
+        match = re.search(r"(?:^|-g)([0-9a-f]{7,40})(?:-dirty)?$", version, re.I)
+        if match:
+            attrs["mc_lact_sim_commit"] = match.group(1)
+    exclude = {"output.lact_root_path", "source.eventio_path", "provenance.source_path",
+               "provenance.source_sha256", "provenance.producer_version"}
+    lines = [line.strip() for line in expanded_config.splitlines()
+             if "=" in line and not line.lstrip().startswith("#")
+             and line.partition("=")[0].strip() not in exclude]
+    if lines:
+        attrs["mc_config_id"] = sha256("\n".join(sorted(lines)).encode("utf-8")).hexdigest()
+    return attrs
 
 
 def _event_id(event_or_id):
@@ -78,6 +100,22 @@ class LactEventSource:
 
     def __len__(self):
         return len(self._source)
+
+    def simulation_metadata(self):
+        """Read the single LACT_sim config entry, when present, once per output run."""
+        if not self._input_filename:
+            return {}
+        import ROOT
+
+        with ROOT.TDirectory.TContext(), ROOT.TFile.Open(str(self._input_filename), "READ") as file:
+            tree = file.Get("config")
+            if not tree or not tree.InheritsFrom("TTree") or tree.GetEntries() != 1:
+                return {}
+            tree.GetEntry(0)
+            if str(getattr(tree, "producer", "")) != "LACT_sim":
+                return {}
+            return _simulation_metadata(str(getattr(tree, "producer_version", "")),
+                                        str(getattr(tree, "expanded_config_text", "")))
 
     def _read_root_triggered_tels(self, event_id):
         filename = self._input_filename

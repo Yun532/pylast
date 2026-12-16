@@ -204,7 +204,8 @@ class PortableStereoReconstructor:
                         r_deg=np.degrees(frame.hillas_r))
             frame = frame.loc[self._geometry["apply_cut"](data, self.zenith, self._recipe)].copy()
         n = len(frame)
-        result.update(n_selected_images=n, selected_telescope_ids=frame.telescope_id.astype(int).tolist() if n else [])
+        result.update(n_selected_images=n, image_cut_pass=n >= 2,
+                      selected_telescope_ids=frame.telescope_id.astype(int).tolist() if n else [])
         if n < 2 or (n < 4 and not np.degrees(frame.hillas_r).lt(3.).all()):
             result["reason"] = "fewer_than_two_images" if n < 2 else "low_multiplicity_radius_guard"
             return self._finish(event, result, store)
@@ -229,6 +230,13 @@ class PortableStereoReconstructor:
                       intensity.groupby(frame.event_uid, sort=False).sum().iloc[0])
         if not np.isfinite(scores).all() or not 0 <= score <= 1:
             raise ValueError("Frozen PID23 prediction outside [0, 1]")
+        # Preserve the predictions contributing to the weighted array results.
+        # The intermediate E18 energy is only a feature of the PID classifier.
+        result["telescope_results"] = {
+            int(tid): dict(impact_m=float(impact), energy_TeV=float(estimate), hadronness=float(h))
+            for tid, impact, estimate, h in zip(frame.telescope_id, frame.rec_impact_parameter,
+                                                e20.tel_rec_energy, scores)
+        }
         result.update(reconstruction_valid=True, reason="ok", reco_altitude_deg=float(np.degrees(geometry["alt"])),
                       reco_azimuth_deg=float(np.degrees(geometry["az"]) % 360), reco_core_x_m=float(geometry["core_x"]),
                       reco_core_y_m=float(geometry["core_y"]), hmax_m=height,
