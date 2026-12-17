@@ -80,6 +80,8 @@ private:
   bool use_random_gaussian = false;
   double random_gaussian_level = 0;
   bool only_use_largerst_island = false;
+  bool cap_saturated_pixels = false;
+  int exclude_saturated_pixels_at = 0;
 
   void handle_simulation_level(ArrayEvent &event);
   bool fake_trigger(const CameraGeometry &camera_geometry,

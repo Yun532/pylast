@@ -1,6 +1,6 @@
 """Flat LACT ROOT schema. Each branch has one owner, one ROOT type and a user flag."""
 
-FORMAT_VERSION = "0.5"
+FORMAT_VERSION = "0.6"
 
 # Section -> tree -> ordered branch specifications.  A leading * retains a
 # branch in the compact user file. Types are ROOT leaf codes, strings or vectors.
@@ -41,7 +41,7 @@ SCHEMA = {
             concentration_core/F concentration_pixel/F *n_pixels_clean/I
             n_islands/I n_islands_small/I n_islands_medium/I n_islands_large/I
             charge_max/F charge_mean/F charge_std/F charge_skewness/F charge_kurtosis/F
-            *saturated/B mc_intensity/F mc_impact/F
+            *saturated/B *n_saturated_pixels/I *saturation_threshold_pe/D mc_intensity/F mc_impact/F
         """,
     },
     "dl2": {
@@ -62,7 +62,7 @@ SCHEMA = {
     },
     "dl1_image": {
         "pixels": """
-            *charge/vf *peak_time/vf *mean_time/vf peak_sample/vf *clean_mask/vb saturation_mask/vb *mc_charge/vf
+            *charge/vf *peak_time/vf *mean_time/vf peak_sample/vf *clean_mask/vb *saturation_mask/vb *mc_charge/vf
         """,
     },
 }

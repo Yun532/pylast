@@ -189,13 +189,23 @@ def image_rows(event, *, write_images, source=None):
             tel_pointing_az=math.degrees(getattr(direction, "azimuth", math.nan)) % 360,
             mc_intensity=getattr(mc, "true_image_sum_pe", getattr(mc, "true_image_sum", math.nan)),
             mc_impact=getattr(mc, "impact_parameter", math.nan),
-            saturated=-1,
+            saturated=-1, n_saturated_pixels=-1, saturation_threshold_pe=math.nan,
         )
         for level in (camera, calibrated, r1.get(tel_id), mc):
+            threshold = getattr(level, "saturation_threshold_pe", None)
+            if threshold is not None:
+                row["saturation_threshold_pe"] = float(threshold)
             flag = getattr(level, "is_saturated", None)
+            count = getattr(level, "n_saturated_pixels", None)
+            if count is None:  # Sources prior to v0.6 may only have the mask.
+                mask = getattr(level, "saturation_mask", None)
+                if mask is not None and np.size(mask):
+                    count = np.count_nonzero(mask)
+            if count is not None:
+                row.update(saturated=int(count > 0), n_saturated_pixels=int(count))
+                break
             if flag is not None:
                 row["saturated"] = int(flag)
-                break
         if write_images:
             axis = None
             if simulated and getattr(r1.get(tel_id), "waveform", None) is not None:
@@ -204,7 +214,8 @@ def image_rows(event, *, write_images, source=None):
             if len({values.size for values in pix.values() if values.size}) > 1:
                 raise ValueError(f"Inconsistent pixel vector lengths for telescope {tel_id}")
             if pix["saturation_mask"].size:
-                row["saturated"] = int(pix["saturation_mask"].any())
+                count = int(np.count_nonzero(pix["saturation_mask"]))
+                row.update(saturated=int(count > 0), n_saturated_pixels=count)
             pixels[int(tel_id)] = pix
         images[int(tel_id)] = row
     return images, pixels

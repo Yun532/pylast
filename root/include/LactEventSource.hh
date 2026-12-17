@@ -46,6 +46,9 @@ public:
         double geometric_delay_ns = std::numeric_limits<double>::quiet_NaN();
     };
 
+    static constexpr double default_saturation_threshold_pe = 10000.0;
+    double get_saturation_threshold_pe() const { return saturation_threshold_pe; }
+
     LactEventSource(const std::string& filename,
                     int64_t max_events = -1,
                     std::vector<int> subarray = {},
@@ -55,7 +58,7 @@ public:
                     std::vector<int> subarray,
                     bool load_simulated_showers,
                     bool allow_legacy_cherenkov_alias,
-                    double saturation_threshold_pe = 10000.0);
+                    double saturation_threshold_pe = default_saturation_threshold_pe);
     ~LactEventSource() override;
 
     void open_file() override;

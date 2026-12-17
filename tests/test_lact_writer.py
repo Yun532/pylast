@@ -32,6 +32,34 @@ OPTIONS = dict(run_id=444, subrun_id=2, reco_version="v3")
 STEM = "run000444.0002"
 
 
+@pytest.mark.parametrize("write_images", [True, False])
+def test_saturation_metadata_and_original_charge(source, tmp_path, write_images):
+    known = event(11)
+    camera = known.dl1.tels[7]
+    camera.image = [8500., 2.]
+    camera.saturation_mask = [True, False]
+    camera.saturation_threshold_pe = 7000.
+    hardware = event(12)
+    hardware.dl1.tels[7].saturation_mask = [False, False]
+    with LactDataWriter(source, tmp_path, output_mode="all",
+                        write_images=write_images, **OPTIONS) as writer:
+        writer(known)
+        writer(hardware)
+        writer(event(13))
+    for product in ("dl1", "merged", "user"):
+        with uproot.open(writer.paths[product]) as root:
+            assert root["tel_events/saturated"].array().to_list() == [1, 0, -1]
+            assert root["tel_events/n_saturated_pixels"].array().to_list() == [1, 0, -1]
+            np.testing.assert_equal(root["tel_events/saturation_threshold_pe"].array(library="np"),
+                                    [7000., np.nan, np.nan])
+    if write_images:
+        for product in ("dl1_image", "merged", "user"):
+            with uproot.open(writer.paths[product]) as root:
+                assert root["pixels/saturation_mask"].array().to_list() == [
+                    [True, False], [False, False], []]
+                assert root["pixels/charge"].array()[0].to_list() == [8500., 2.]
+
+
 def test_camera_clock_in_split_merged_and_user(source, tmp_path):
     sim = event(11)
     sim.simulation = NS(shower=NS(alt=1.2, az=.4))
@@ -322,7 +350,7 @@ def test_run_metadata_and_readout_counts(source, tmp_path):
     with uproot.open(writer.paths["merged"]) as root:
         run = root["run"].arrays(library="np")
         assert {"software", "software_commit"}.isdisjoint(run)
-        assert run["format_version"][0] == "0.5"
+        assert run["format_version"][0] == "0.6"
         assert run["atmosphere"][0] == "profile.dat"
         assert run["mc_corsika_version"][0] == "7.7410"
         assert run["mc_lact_sim_version"][0] == "v1-4-g75b5fc3-dirty"

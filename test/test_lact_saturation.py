@@ -1,11 +1,13 @@
 """Test LACT readout flags without depending on an external production file."""
 from array import array
+import json
 
 import numpy as np
 import pytest
 
 ROOT = pytest.importorskip("ROOT")
 from pylast.io import LactEventSource
+from pylast.image import ImageProcessor
 from pylast.visualize.event_visualizer import _image_from_event
 
 
@@ -19,6 +21,10 @@ def simulation(tmp_path):
     config.Branch("schema_name", schema)
     config.Branch("schema_version", version, "schema_version/I")
     config.Fill()
+    optics = ROOT.TTree("optics", "")
+    focal_length = array("d", [8.])
+    optics.Branch("effective_focal_length_m", focal_length, "effective_focal_length_m/D")
+    optics.Fill()
     pixels = ROOT.TTree("camera_pixels", "")
     pid, shape = array("i", [0]), array("i", [1])
     x, y, size = array("d", [0]), array("d", [0]), array("d", [.02])
@@ -38,14 +44,14 @@ def simulation(tmp_path):
     obs.Branch("telescope_id", tel, "telescope_id/I")
     obs.Branch("triggered", trigger, "triggered/O")
     ids = ROOT.std.vector("int")([14, 10, 11])
-    detector = ROOT.std.vector("float")([10000, 8000, 7999])
+    detector = ROOT.std.vector("float")([10000, 7000, 6999])
     primary = ROOT.std.vector("float")([11000, 9200, 10500])
     obs.Branch("pixel_id", ids)
     obs.Branch("image_pe", detector)
     obs.Branch("image_primary_cherenkov_pe", primary)
     for i in range(2):
         tel[0], trigger[0] = i, 1 - i
-        detector[0] = 10000 - i
+        detector[0] = 10000 if i == 0 else 6999
         telescopes.Fill()
         obs.Fill()
     f.Write()
@@ -53,22 +59,78 @@ def simulation(tmp_path):
     return str(path)
 
 
-def test_detector_threshold_and_truth(simulation):
+def test_preserve_default_threshold(simulation):
     src = LactEventSource(simulation)
+    assert src.saturation_threshold_pe == 10000
+    event = src[0]
+    for level in (event.simulation.tels[0], event.dl0.tels[0]):
+        assert level.saturation_threshold_pe == 10000
+        assert level.n_saturated_pixels == 1
+        np.testing.assert_array_equal(np.flatnonzero(level.saturation_mask), [4])
+    assert event.simulation.tels[1].n_saturated_pixels == 0
+
+
+def test_detector_threshold_and_truth(simulation):
+    src = LactEventSource(simulation, saturation_threshold_pe=7000)
+    assert src.saturation_threshold_pe == 7000
     event = src[0]
     camera = event.simulation.tels[0]
-    assert camera.is_saturated is True
-    assert camera.saturation_mask.dtype == np.bool_
-    np.testing.assert_array_equal(np.flatnonzero(camera.saturation_mask), [4])
-    np.testing.assert_array_equal(event.dl0.tels[0].saturation_mask, camera.saturation_mask)
-    assert event.simulation.tels[1].is_saturated is False
+    for level in (camera, event.dl0.tels[0]):
+        assert level.is_saturated is True
+        assert level.n_saturated_pixels == 2
+        assert level.saturation_threshold_pe == 7000
+        assert level.saturation_mask.dtype == np.bool_
+        np.testing.assert_array_equal(np.flatnonzero(level.saturation_mask), [0, 4])
+    assert event.simulation.tels[1].n_saturated_pixels == 1  # untriggered
     assert _image_from_event(event, 0, "auto")[4] == 10000
     assert _image_from_event(event, 0, "truth")[4] == 11000
-    low = LactEventSource(simulation, saturation_threshold_pe=8000)[0]
+    high = LactEventSource(simulation, saturation_threshold_pe=8000)[0]
     for t in (0, 1):
-        other = low.simulation.tels[t]
-        np.testing.assert_array_equal(np.flatnonzero(other.saturation_mask), [0, 4])
+        other = high.simulation.tels[t]
+        assert other.saturation_threshold_pe == 8000
+        assert other.n_saturated_pixels == 1 - t
+        assert other.is_saturated == (t == 0)
+        np.testing.assert_array_equal(np.flatnonzero(other.saturation_mask), [] if t else [4])
         np.testing.assert_array_equal(other.detector_image_pe, event.simulation.tels[t].detector_image_pe)
+
+
+def test_optional_analysis_cap_and_exclusion(simulation):
+    src = LactEventSource(simulation, saturation_threshold_pe=7000)
+    event = src[0]
+    original = event.simulation.tels[0].detector_image_pe.copy()
+    truth = event.simulation.tels[0].true_image_pe.copy()
+    triggered = list(event.simulation.triggered_tels)
+    assert 0 in triggered
+
+    def process(**config):
+        ImageProcessor(src.subarray, config_str=json.dumps(config))(event)
+
+    process()
+    np.testing.assert_array_equal(event.simulation.tels[0].fake_image, original)
+    raw_intensity = event.dl1.tels[0].image_parameters.hillas.intensity
+    process(cap_saturated_pixels=True, exclude_saturated_pixels_at=3)
+    camera = event.simulation.tels[0]
+    np.testing.assert_array_equal(camera.fake_image, np.minimum(original, 7000))
+    assert camera.fake_image_mask.size == 9
+    dl1 = event.dl1.tels[0]
+    assert dl1.n_saturated_pixels == 2 and dl1.saturation_threshold_pe == 7000
+    np.testing.assert_array_equal(dl1.image, original)
+    assert dl1.image_parameters.hillas.intensity == pytest.approx(raw_intensity - 3000)
+    process(cap_saturated_pixels=True, exclude_saturated_pixels_at=2)
+    assert 0 not in event.dl1.tels
+    assert not camera.fake_image_mask.size
+    assert not camera.image_parameters.hillas.intensity > 0
+    assert list(event.simulation.triggered_tels) == triggered
+    np.testing.assert_array_equal(camera.detector_image_pe, original)
+    np.testing.assert_array_equal(camera.true_image_pe, truth)
+    np.testing.assert_array_equal(event.dl0.tels[0].image, original)
+
+
+@pytest.mark.parametrize("cut", [-1, 1.5])
+def test_invalid_exclusion(simulation, cut):
+    src = LactEventSource(simulation)
+    with pytest.raises(ValueError, match="exclude_saturated_pixels_at"):
+        ImageProcessor(src.subarray, config_str=json.dumps({"exclude_saturated_pixels_at": cut}))
 
 
 @pytest.mark.parametrize("threshold", [0, -1, np.nan, np.inf])

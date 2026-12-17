@@ -935,6 +935,7 @@ ArrayEvent LactEventSource::get_event(int index)
         SimulatedCamera sim_camera;
         sim_camera.detector_image_pe = image;
         sim_camera.saturation_mask = saturated;
+        sim_camera.saturation_threshold_pe = saturation_threshold_pe;
         sim_camera.true_image_pe = cherenkov_image;
         sim_camera.true_image = cherenkov_image.array().round().cast<int>();
         sim_camera.true_image_sum = sim_camera.true_image.sum();
@@ -962,12 +963,13 @@ ArrayEvent LactEventSource::get_event(int index)
                                            static_cast<int>(waveform.cols()),
                                            std::move(waveform),
                                            std::move(gain_selection),
-                                           time_offset_ns, saturated});
+                                           time_offset_ns, saturated, saturation_threshold_pe});
             }
             else {
                 event.dl0->add_tel(obs.telescope_id,
                                    DL0Camera{.image = image, .peak_time = peak_time,
-                                             .saturation_mask = saturated});
+                                             .saturation_mask = saturated,
+                                             .saturation_threshold_pe = saturation_threshold_pe});
             }
         }
     }

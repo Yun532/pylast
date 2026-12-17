@@ -16,6 +16,7 @@ class ImageParameters;
 #include "spdlog/fmt/fmt.h"
 #include "ImageParameters.hh"
 #include <limits>
+#include <optional>
 
 class SimulatedCamera {
 public:
@@ -35,6 +36,7 @@ public:
     // This field also exists for non-triggered cameras without waveforms.
     Eigen::VectorXd detector_image_pe;
     Eigen::Vector<bool, -1> saturation_mask;
+    std::optional<double> saturation_threshold_pe;
     /**
      * @brief True Impact Parameter object.
      * 

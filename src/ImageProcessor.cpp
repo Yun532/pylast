@@ -11,6 +11,7 @@
 #include <iostream>
 #include <queue>
 #include <random>
+#include <stdexcept>
 
 std::random_device rd;
 std::mt19937 gen(rd());
@@ -54,6 +55,8 @@ void ImageProcessor::registerParams() {
                              image_cleaner_type);
   registerParam<double>("poisson_noise", 0.0, poisson_noise);
   registerParam<double>("cut_radius", 0.0, cut_radius);
+  registerParam<bool>("cap_saturated_pixels", false, cap_saturated_pixels);
+  registerParam<int>("exclude_saturated_pixels_at", 0, exclude_saturated_pixels_at);
   registerParam<int>("trigger_camera_min_pixels", 5,
                      fake_trigger_camera_min_pixels);
   registerParam<int>("trigger_pixels", 4, fake_trigger_pixels);
@@ -74,6 +77,11 @@ int ImageProcessor::trigger_camera_min_pixels() const {
 }
 
 void ImageProcessor::setUp() {
+  if (exclude_saturated_pixels_at < 0 ||
+      (getConfig().contains("exclude_saturated_pixels_at") &&
+       !getConfig()["exclude_saturated_pixels_at"].is_number_integer())) {
+    throw std::invalid_argument("exclude_saturated_pixels_at must be a nonnegative integer");
+  }
   std::cout << "image_cleaner_type: " << image_cleaner_type << std::endl;
   if (image_cleaner_type == "Tailcuts_cleaner") {
     if (getConfig().contains("Tailcuts_cleaner"))
@@ -93,11 +101,22 @@ void ImageProcessor::operator()(ArrayEvent &event) {
     event.dl1 = DL1Event();
   }
   for (const auto &[tel_id, dl0_camera] : event.dl0->tels) {
-    DL1Camera dl1_camera;
+    // Reprocessing a camera must not leave an earlier DL1 result selected.
+    event.dl1->tels.erase(tel_id);
+    const auto& flags = dl0_camera->saturation_mask;
+    if (exclude_saturated_pixels_at && flags.count() >= exclude_saturated_pixels_at)
+      continue;
+    // Keep DL0 and the recorded charge unchanged. Hardware flags alone
+    // have no numeric PE threshold and never imply an analysis cap.
+    Eigen::VectorXd capped;
+    if (cap_saturated_pixels && dl0_camera->saturation_threshold_pe && flags.size()) {
+      capped = flags.select(*dl0_camera->saturation_threshold_pe, dl0_camera->image);
+    }
+    const auto &analysis_image = capped.size() ? capped : dl0_camera->image;
     // Mask for the image
     auto image_mask = (*image_cleaner)(
         subarray.tels.at(tel_id).camera_description.camera_geometry,
-        dl0_camera->image);
+        analysis_image);
     if (use_cut_radius) {
       auto masked_radius = ImageProcessor::cut_pixel_distance(
           subarray.tels.at(tel_id).camera_description.camera_geometry,
@@ -111,7 +130,7 @@ void ImageProcessor::operator()(ArrayEvent &event) {
             image_mask, only_use_largerst_island);
 
     Eigen::VectorXd masked_image = image_mask.select(
-        dl0_camera->image, Eigen::VectorXd::Zero(dl0_camera->image.size()));
+        analysis_image, Eigen::VectorXd::Zero(analysis_image.size()));
     if (masked_image.sum() < 50) {
       continue;
     }
@@ -144,7 +163,8 @@ void ImageProcessor::operator()(ArrayEvent &event) {
                           .image = std::move(image),
                           .peak_time = std::move(peak_time),
                           .mask = std::move(mask),
-                          .saturation_mask = dl0_camera->saturation_mask});
+                          .saturation_mask = dl0_camera->saturation_mask,
+                          .saturation_threshold_pe = dl0_camera->saturation_threshold_pe});
   }
 
   handle_simulation_level(event);
@@ -458,6 +478,7 @@ void ImageProcessor::handle_simulation_level(ArrayEvent &event) {
       signal_image = simulated_camera->true_image.cast<double>();
     }
     simulated_camera->image_parameters = ImageParameters{};
+    simulated_camera->fake_image_mask.resize(0);
     simulated_camera->fake_image = Eigen::VectorXd::Zero(signal_image.size());
     if (signal_image.size() > 0) {
       if (recompute_trigger) {
@@ -481,11 +502,22 @@ void ImageProcessor::handle_simulation_level(ArrayEvent &event) {
       } else {
         simulated_camera->fake_image = std::move(signal_image);
       }
+      // Marked pixels carry no useable amplitude above the transmission
+      // limit. Apply the optional surrogate only after evaluating trigger.
+      if (cap_saturated_pixels && simulated_camera->saturation_threshold_pe &&
+          simulated_camera->saturation_mask.size()) {
+        auto& image = simulated_camera->fake_image;
+        image = simulated_camera->saturation_mask.select(
+            *simulated_camera->saturation_threshold_pe, image);
+      }
     }
   }
 
   for (const auto tel_id : event.simulation->triggered_tels) {
     auto &simulated_camera = event.simulation->tels.at(tel_id);
+    if (exclude_saturated_pixels_at &&
+        simulated_camera->saturation_mask.count() >= exclude_saturated_pixels_at)
+      continue;
     auto image_mask = (*image_cleaner)(
         subarray.tels.at(tel_id).camera_description.camera_geometry,
         simulated_camera->fake_image);

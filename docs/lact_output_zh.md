@@ -11,9 +11,22 @@
 
 四种模式都支持 `write_images=False`，此时跳过像素数组和 `dl1_image` 文件，保留图像参数。仅写 `merged` 时也可保留全部像素。
 
-## v0.5 运行与模拟信息
+## v0.6 运行与模拟信息
 
-`run.format_version` 表示文件格式，`reco_version` 表示重建版本。v0.5 保留 v0.4 的 UTC 和指向坐标，更新像素时间定义，保留像素的完整文件含 159 个独立分支。需要追踪 pyLAST 版本时，可在该批生产记录中保存 Git 提交号。
+`run.format_version` 表示文件格式，`reco_version` 表示重建版本。v0.6 沿用 v0.5 的时间定义，增加饱和像素数和标记阈值。需要追踪 pyLAST 版本时，可在该批生产记录中保存 Git 提交号。
+
+### 饱和标记
+
+按原有 DL0、DL1 望远镜表写入。未形成 DL1 的 DL0 图像仍有一行；单独保存在 simulation 中的未触发图像不会增加表行。
+
+| 字段 | 含义 |
+|---|---|
+| `tel_events.saturated` | 沿用原有字段名，对应相机的 `is_saturated`。1 有饱和像素，0 无饱和像素，−1 未提供标记。 |
+| `tel_events.n_saturated_pixels` | 原始相机中已标记的像素总数，未知时为 −1。 |
+| `tel_events.saturation_threshold_pe` | 模拟使用的 PE 阈值，默认 10000。硬件标记或未知时为 NaN。 |
+| `pixels.saturation_mask` | 与 `charge` 顺序一致的像素布尔数组。未提供标记时为空数组。 |
+
+拆分版的前三项写入 DL1，掩码写入 DL1 image。合并版和精简版均保留这四项。设置 `write_images=False` 时，只保留前三项。
 
 ### 相机时间
 

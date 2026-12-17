@@ -10,6 +10,7 @@
  */
 #pragma once
 #include <unordered_map>
+#include <optional>
 #include "BaseTelContainer.hh"
 #include <Eigen/Dense>
 class R1Camera
@@ -26,6 +27,7 @@ class R1Camera
         // stay comparable across telescopes.
         double time_offset_ns = 0.0;
         Eigen::Vector<bool, -1> saturation_mask;
+        std::optional<double> saturation_threshold_pe;
 };
 /**
  * @brief R1Event doing three steps:

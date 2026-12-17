@@ -33,6 +33,12 @@ static std::optional<bool> is_saturated(const Camera& camera) {
     return camera.saturation_mask.array().any();
 }
 
+template <typename Camera>
+static std::optional<int> n_saturated_pixels(const Camera& camera) {
+    if (camera.saturation_mask.size() == 0) return std::nullopt;
+    return static_cast<int>(camera.saturation_mask.count());
+}
+
 void bind_dl2_event(nb::module_ &m) {
     nb::class_<DL2Event>(m, "DL2Event")
         .def_ro("geometry", &DL2Event::geometry, nb::rv_policy::reference_internal)
@@ -188,6 +194,8 @@ void bind_dl1_event(nb::module_ &m) {
         .def_ro("mask", &DL1Camera::mask)
         .def_prop_ro("saturation_mask", &saturation_mask<DL1Camera>)
         .def_prop_ro("is_saturated", &is_saturated<DL1Camera>)
+        .def_prop_ro("n_saturated_pixels", &n_saturated_pixels<DL1Camera>)
+        .def_ro("saturation_threshold_pe", &DL1Camera::saturation_threshold_pe)
         .def_ro("image_parameters", &DL1Camera::image_parameters)
         .def("__repr__", [](DL1Camera& self) {
             return fmt::format("DL1Camera:\n  image shape: {}x{}\n  peak_time shape: {}x{}\n  mask shape: {}x{}", 
@@ -311,6 +319,8 @@ void bind_dl0_event(nb::module_ &m) {
         .def_ro("peak_time", &DL0Camera::peak_time)
         .def_prop_ro("saturation_mask", &saturation_mask<DL0Camera>)
         .def_prop_ro("is_saturated", &is_saturated<DL0Camera>)
+        .def_prop_ro("n_saturated_pixels", &n_saturated_pixels<DL0Camera>)
+        .def_ro("saturation_threshold_pe", &DL0Camera::saturation_threshold_pe)
         .def("__repr__", [](DL0Camera& self) {
             return fmt::format("DL0Camera:\n  image shape: {}x{}\n  peak_time shape: {}x{}", 
                               self.image.rows(), self.image.cols(),
@@ -340,6 +350,8 @@ void bind_r1_event(nb::module_ &m) {
         .def_ro("gain_selection", &R1Camera::gain_selection)
         .def_prop_ro("saturation_mask", &saturation_mask<R1Camera>)
         .def_prop_ro("is_saturated", &is_saturated<R1Camera>)
+        .def_prop_ro("n_saturated_pixels", &n_saturated_pixels<R1Camera>)
+        .def_ro("saturation_threshold_pe", &R1Camera::saturation_threshold_pe)
         .def("__repr__", [](R1Camera& self) {
             return fmt::format("R1Camera:\n  waveform shape: {}x{}\n  gain_selection shape: {}x{}", 
                               self.waveform.rows(), self.waveform.cols(),
@@ -411,6 +423,8 @@ void bind_simulated_event(nb::module_ &m) {
         .def_ro("detector_image_pe", &SimulatedCamera::detector_image_pe)
         .def_prop_ro("saturation_mask", &saturation_mask<SimulatedCamera>)
         .def_prop_ro("is_saturated", &is_saturated<SimulatedCamera>)
+        .def_prop_ro("n_saturated_pixels", &n_saturated_pixels<SimulatedCamera>)
+        .def_ro("saturation_threshold_pe", &SimulatedCamera::saturation_threshold_pe)
         .def_ro("impact_parameter", &SimulatedCamera::impact_parameter)
         .def("__repr__", &SimulatedCamera::print)
         .def_ro("image_parameters", &SimulatedCamera::image_parameters)

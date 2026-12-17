@@ -63,9 +63,10 @@ class LactEventSource:
 
     Each saved simulated camera exposes the integrated ``observations.image_pe``
     as ``detector_image_pe``. The pre-response Cherenkov image is ``true_image_pe``.
-    Set ``saturation_threshold_pe`` (default 10000) to flag pixels at or above
-    this detector signal. ``saturation_mask`` follows camera pixel order and
-    ``is_saturated`` means at least one flagged pixel. Neither alters charge.
+    Set ``saturation_threshold_pe`` (default 10000) to flag detector pixels at
+    or above this signal. ``saturation_mask`` follows camera pixel order,
+    ``n_saturated_pixels`` counts the flags and ``is_saturated`` means at least
+    one flagged pixel. Flags never alter the recorded charge.
     """
 
     def __init__(self, *args, **kwargs):

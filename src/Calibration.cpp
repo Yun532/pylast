@@ -77,6 +77,7 @@ void Calibrator::operator()(ArrayEvent& event)
         }
         event.dl0->add_tel(tel_id, DL0Camera{.image = std::move(charge),
                                             .peak_time = std::move(peak_time),
-                                            .saturation_mask = r1_camera->saturation_mask});
+                                            .saturation_mask = r1_camera->saturation_mask,
+                                            .saturation_threshold_pe = r1_camera->saturation_threshold_pe});
     }
 }

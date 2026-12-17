@@ -70,6 +70,8 @@ def test_selected_gain_saturation(measured):
         np.testing.assert_allclose(camera.image[:2], [10, 15300])
         np.testing.assert_array_equal(camera.saturation_mask, [False, expected] + [False]*7)
         assert camera.is_saturated is expected
+        assert camera.n_saturated_pixels == int(expected)
+        assert camera.saturation_threshold_pe is None
 
 
 def test_no_saturation_configuration(measured):
@@ -79,6 +81,8 @@ def test_no_saturation_configuration(measured):
     camera = event.dl0.tels[0]
     assert camera.saturation_mask is None
     assert camera.is_saturated is None
+    assert camera.n_saturated_pixels is None
+    assert camera.saturation_threshold_pe is None
 
 
 def test_missing_flag_branch_is_not_an_unsaturated_image(measured):

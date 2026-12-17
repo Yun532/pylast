@@ -118,20 +118,30 @@ mV 单位或定标常数。`LocalPeakExtractor` 默认积分峰附近 7 个 time
 
 ### 饱和标记
 
-模拟默认按 `image_pe >= 10000` 标记像素。阈值用于分析，不代表 SiPM 的物理饱和起点。
-所有已保存的相机都带有标记，包括未触发镜。后续加噪、清图不改变标记。
+模拟默认在读入时按 `observations.image_pe >= 10000` 标记像素。示例显式设为 7000 PE，以模拟传输可恢复上限。SiPM 非线性已由模拟处理。
+所有已保存的相机都带有标记，包括未触发镜。后续加噪、清图不改变标记，也不覆盖探测器响应或模拟真值。
 
 ```python
-source = LactEventSource("lact_events.root", saturation_threshold_pe=8000)
+source = LactEventSource("lact_events.root", saturation_threshold_pe=7000)
 event = source[0]
 camera = event.simulation.tels[tel_id]
 pixels = camera.saturation_mask
 flag = camera.is_saturated
+count = camera.n_saturated_pixels
+threshold = camera.saturation_threshold_pe
 ```
 
 `saturation_mask` 和原图像素顺序一致，至少一个像素标记为真时 `is_saturated` 为真。
-这两个字段随读出传入 R1、DL0、DL1，不修改电荷或清图掩码，不自动排除图像。
-[实测读出](real_data.md#硬件饱和标记)按所选增益使用硬件标记。未提供标记时两个字段均为 `None`。
+这四个字段随读出传入 R1、DL0、DL1。默认仅标记。需要在重建中使用标记时，可以在原有 `ImageProcessor` 配置中添加以下选项。
+
+| 选项 | 默认值 | 行为 |
+|---|---|---|
+| `cap_saturated_pixels` | `false` | 启用后，在计算清图和图像参数时，将标记像素的分析值替换为设定阈值。模拟的 `fake_image` 在触发计算和减背景之后替换。DL0、DL1 的 `image` 仍保存原始电荷。 |
+| `exclude_saturated_pixels_at` | `0` | 正整数表示饱和像素数量达到该值即跳过本镜的 DL1、模拟清图和 Hillas 计算。0 关闭剔除。例如设为 3 时，含 1 或 2 个饱和像素的镜仍参与处理。保留触发列表、原始信号和同事例其他镜。 |
+
+对同一个事例再次运行 `ImageProcessor` 时，已有的 DL1 相机会被替换或移除。需要比较两次结果时，请先复制要保留的数组和数值，处理完成后再从 `event.dl1.tels` 获取相机。
+
+[实测读出](real_data.md#硬件饱和标记)按所选增益使用硬件标记。未提供标记时四个字段均为 `None`。已提供硬件标记时没有数值阈值，`cap_saturated_pixels` 不替换电荷，按计数剔除仍可用。
 
 ## 4. 画图层级
 

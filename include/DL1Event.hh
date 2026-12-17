@@ -11,6 +11,7 @@
 #pragma once
 #include "ImageParameters.hh"
 #include <Eigen/Dense>
+#include <optional>
 #include "BaseTelContainer.hh"
 class DL1Camera
 {
@@ -38,6 +39,7 @@ class DL1Camera
     Eigen::Vector<bool, -1> mask;
     // Readout flags are independent of the image cleaning mask.
     Eigen::Vector<bool, -1> saturation_mask;
+    std::optional<double> saturation_threshold_pe;
 };
 class DL1Event: public BaseTelContainer<DL1Camera>
 {

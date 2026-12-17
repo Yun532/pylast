@@ -119,7 +119,8 @@ NB_MODULE(_pyeventsource, m){
              nb::arg("subarray") = std::vector<int>{},
              nb::arg("load_simulated_showers") = false,
              nb::arg("allow_legacy_cherenkov_alias") = false,
-             nb::kw_only(), nb::arg("saturation_threshold_pe") = 10000.0)
+             nb::kw_only(), nb::arg("saturation_threshold_pe") = LactEventSource::default_saturation_threshold_pe)
+        .def_prop_ro("saturation_threshold_pe", &LactEventSource::get_saturation_threshold_pe)
         .def_prop_ro("shower_array", &LactEventSource::get_shower_array)
         .def("__getitem__", &LactEventSource::operator[])
         .def("__len__", [](LactEventSource& self) {

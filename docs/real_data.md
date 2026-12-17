@@ -40,7 +40,8 @@
 
 `event.c1.tels[tel_id].saturation_mask` 按高、低增益分两行存放。
 R1、DL0、DL1 的 `saturation_mask` 采用实际选中增益的标记，任一像素为真时 `is_saturated` 为真。
-未配置时两个字段均为 `None`。标记不改变增益选择或电荷，不根据 PE 反推。
+`n_saturated_pixels` 给出所选增益下的饱和像素数。未配置标记时三个字段均为 `None`。
+实测读出的 `saturation_threshold_pe` 始终为 `None`。标记不改变增益选择或电荷，不根据 PE 反推。
 
 ## 标定、时间与指向
 

@@ -12,12 +12,14 @@
 #pragma once
 #include "BaseTelContainer.hh"
 #include <Eigen/Dense>
+#include <optional>
 class DL0Camera
 {
     public:
     Eigen::VectorXd image;
     Eigen::VectorXd peak_time;
     Eigen::Vector<bool, -1> saturation_mask;
+    std::optional<double> saturation_threshold_pe;
 };
 
 class DL0Event: public BaseTelContainer<DL0Camera>
