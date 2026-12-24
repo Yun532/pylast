@@ -13,6 +13,7 @@
 #include "LactRealEventSource.hh"
 #include "RootEventSource.hh"
 #include "SimtelEventSource.hh"
+#include <cmath>
 #include <stdexcept>
 namespace nb = nanobind;
 
@@ -113,14 +114,25 @@ NB_MODULE(_pyeventsource, m){
              nb::arg("max_events") = -1,
              nb::arg("subarray") = std::vector<int>{},
              nb::arg("load_simulated_showers") = false)
-        .def(nb::init<const std::string&, int64_t, std::vector<int>, bool, bool, double, bool>(),
+        .def(nb::init<const std::string&, int64_t, std::vector<int>, bool, bool, double, bool, bool>(),
              nb::arg("filename"),
              nb::arg("max_events") = -1,
              nb::arg("subarray") = std::vector<int>{},
              nb::arg("load_simulated_showers") = false,
              nb::arg("allow_legacy_cherenkov_alias") = false,
              nb::kw_only(), nb::arg("saturation_threshold_pe") = LactEventSource::default_saturation_threshold_pe,
-             nb::arg("use_waveforms") = true)
+             nb::arg("use_waveforms") = true, nb::arg("waveform_timing_only") = false)
+        .def_prop_ro("waveform_clock", [](const LactEventSource& self) {
+            nb::dict clock;
+            if (const auto* cfg = self.get_waveform_config()) {
+                clock["time_centers_ns"] = cfg->time_centers_ns;
+                clock["time_bin_width_ns"] = cfg->time_bin_width_ns;
+                clock["time_reference"] = cfg->time_reference;
+                clock["template_time_reference"] = cfg->template_time_reference;
+                clock["sample_unit"] = cfg->sample_unit;
+            }
+            return clock;
+        })
         .def_prop_ro("saturation_threshold_pe", &LactEventSource::get_saturation_threshold_pe)
         .def_prop_ro("shower_array", &LactEventSource::get_shower_array)
         .def("__getitem__", &LactEventSource::operator[])
@@ -153,6 +165,8 @@ NB_MODULE(_pyeventsource, m){
                  self.get_observation_timing(event_id)) {
                 nb::dict values;
                 values["reference_time_ns"] = timing.reference_time_ns;
+                if (std::isfinite(timing.waveform_reference_time_ns))
+                    values["waveform_reference_time_ns"] = timing.waveform_reference_time_ns;
                 values["time_first_ns"] = timing.time_first_ns;
                 values["time_mean_ns"] = timing.time_mean_ns;
                 values["time_rms_ns"] = timing.time_rms_ns;

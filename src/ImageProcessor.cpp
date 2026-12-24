@@ -99,12 +99,16 @@ void ImageProcessor::operator()(ArrayEvent &event) {
   if (!event.dl0)
     throw std::invalid_argument("ImageProcessor needs DL0 charges. Load the pixel data before cleaning.");
   event.rounded_tel_hillas.clear();
-  if (!event.dl1) {
-    event.dl1 = DL1Event();
+  if (event.dl1) {
+    // Remove the previous readout before inserting any new cameras. Mixing
+    // erases and inserts can change the telescope pair order on a second pass.
+    // Preserve any DL1-only cameras outside this DL0 readout.
+    for (const auto &item : event.dl0->tels)
+      event.dl1->tels.erase(item.first);
   }
+  if (!event.dl1 || event.dl1->tels.empty())
+    event.dl1.emplace();
   for (const auto &[tel_id, dl0_camera] : event.dl0->tels) {
-    // Reprocessing a camera must not leave an earlier DL1 result selected.
-    event.dl1->tels.erase(tel_id);
     const auto& flags = dl0_camera->saturation_mask;
     if (exclude_saturated_pixels_at && flags.count() >= exclude_saturated_pixels_at)
       continue;

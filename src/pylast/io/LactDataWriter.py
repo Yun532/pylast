@@ -103,6 +103,8 @@ class LactDataWriter:
     telescope_coordinates optionally names a CSV for measured mono directions.
     telescope_names maps internal IDs to physical names in coordinate tables.
     Optional metadata supplies fields such as cleaning, calib_version and model_hash.
+    For simulated image_pe with waveform times, open LactEventSource with
+    use_waveforms="timing" and pass the event directly to ImageProcessor.
     Use a context manager or call close() to finish and publish the files.
     """
 
@@ -162,6 +164,9 @@ class LactDataWriter:
             run["mjd_ref"] = 0
         else:
             run["mc_n_thrown"] = 0
+            interval = getattr(self._source, "sampling_interval_ns", 0)
+            if interval > 0:
+                run["sampling_interval"] = interval
             self._sites = TelescopeLocations(self._source, center, telescope_coordinates=self._coordinate_file,
                                              telescope_names=self._telescope_names)
             center = self._sites.center

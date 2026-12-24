@@ -75,3 +75,28 @@ def test_missing_origin_does_not_silently_change_time_reference():
     assert np.isnan(images[1]["time_first_ns"])
     assert np.isnan(pixels[1]["peak_time"][0])
     assert not pixels[1]["mean_time"].size
+
+
+def test_image_pe_with_waveform_timing_only():
+    # Same peak in the first two bins: take the first. Negative weights are
+    # ignored. An image_pe-only pixel has no measured pulse time.
+    wave = [[3., 3., -2.], [0., 0., 2.], [0., -1., 0.]]
+    dl0 = NS(image=[100., 2., 1.], peak_time=[987., 999., 1000.])
+    ev = NS(event_id=7, simulation=NS(tels={0: NS()}),
+            dl0=NS(tels={0: dl0}), r1=NS(tels={0: NS(waveform=wave)}))
+    src = NS(use_waveforms="timing",
+             get_observation_timing=lambda eid: {0: dict(time_first_ns=12.)},
+             get_waveform_timing=lambda *a, **kw: dict(reference_time_ns=14.,
+                                                       time_centers_ns=[-4., 0., 4.]))
+    row = image_rows(ev, source=src, write_images=True)[1][0]
+    np.testing.assert_equal(row["charge"], dl0.image)
+    np.testing.assert_equal(row["peak_sample"], [0., 2., np.nan])
+    np.testing.assert_equal(row["peak_time"], [-2., 6., np.nan])
+    np.testing.assert_equal(row["mean_time"], [0., 6., np.nan])
+
+
+def test_measured_time_is_relative_to_waveform_start():
+    ev = NS(dl0=NS(tels={0: NS(image=[1., 2.], peak_time=[0., 8.])}))
+    row = image_rows(ev, write_images=True)[1][0]
+    np.testing.assert_equal(row["peak_time"], [0., 8.])
+    assert not row["mean_time"].size

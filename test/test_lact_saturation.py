@@ -43,6 +43,9 @@ def simulation(tmp_path):
     obs.Branch("event_id", event, "event_id/L")
     obs.Branch("telescope_id", tel, "telescope_id/I")
     obs.Branch("triggered", trigger, "triggered/O")
+    first, reference = array("d", [-60.]), array("d", [-59.])
+    obs.Branch("time_first_ns", first, "time_first_ns/D")
+    obs.Branch("reference_time_ns", reference, "reference_time_ns/D")
     ids = ROOT.std.vector("int")([14, 10, 11])
     detector = ROOT.std.vector("float")([10000, 7000, 6999])
     primary = ROOT.std.vector("float")([11000, 9200, 10500])
@@ -62,9 +65,17 @@ def simulation(tmp_path):
 def test_image_pe_with_waveforms(simulation):
     # Give the waveform a different charge from the detector image and truth.
     with ROOT.TFile.Open(simulation, "UPDATE") as f:
+        clock = ROOT.TTree("waveform_config", "")
+        width = array("d", [4.])
+        bins = array("i", [2])
+        centers = ROOT.std.vector("double")([-2., 2.])
+        clock.Branch("n_time_bins", bins, "n_time_bins/I")
+        clock.Branch("time_bin_width_ns", width, "time_bin_width_ns/D")
+        clock.Branch("time_centers_ns", centers)
+        clock.Fill()
         tree = ROOT.TTree("waveforms", "")
         event, tel = array("q", [102]), array("i", [0])
-        size, bins = array("i", [9]), array("i", [2])
+        size = array("i", [9])
         ids = ROOT.std.vector("int")([14])
         times = ROOT.std.vector("unsigned short")([1])
         values = ROOT.std.vector("float")([3.5])
@@ -72,6 +83,8 @@ def test_image_pe_with_waveforms(simulation):
         tree.Branch("telescope_id", tel, "telescope_id/I")
         tree.Branch("n_pixels_camera", size, "n_pixels_camera/I")
         tree.Branch("n_time_bins", bins, "n_time_bins/I")
+        reference = array("d", [-58.])
+        tree.Branch("reference_time_ns", reference, "reference_time_ns/D")
         tree.Branch("pixel_id", ids)
         tree.Branch("time_bin", times)
         tree.Branch("pe", values)
@@ -91,6 +104,26 @@ def test_image_pe_with_waveforms(simulation):
     assert event.simulation.tels[0].true_image_pe[4] == 11000
     assert src.get_waveform_timing(event, 0) == {}
     assert src.simulation_metadata()["calib_version"] == "LACT_sim observations.image_pe"
+
+    timed = LactEventSource(simulation, use_waveforms="timing")
+    ev = timed[0]
+    assert list(ev.dl0.tels) == [0]
+    np.testing.assert_equal(ev.dl0.tels[0].image, event.dl0.tels[0].image)
+    row = timed.get_pixel_timing(ev)[0]
+    assert row["peak_sample"][4] == 1
+    assert row["peak_time"][4] == row["mean_time"][4] == 4.
+    assert all(np.isnan(col[0]) for col in row.values())
+    assert timed.simulation_metadata()["sampling_interval"] == 4.
+
+
+def test_timing_without_waveform_tree(simulation):
+    src = LactEventSource(simulation, use_waveforms="timing")
+    event = src[0]
+    assert event.dl0.tels[0].image[4] == 10000
+    assert not src.get_pixel_timing(event)[0]["mean_time"].size
+    assert "sampling_interval" not in src.simulation_metadata()
+    with pytest.raises(ValueError, match="use_waveforms"):
+        LactEventSource(simulation, use_waveforms="time")
 
 
 def test_preserve_default_threshold(simulation):

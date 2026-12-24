@@ -93,10 +93,14 @@ LactEventSource::LactEventSource(const std::string& filename,
                                  bool load_simulated_showers,
                                  bool /*allow_legacy_cherenkov_alias*/,
                                  double saturation_threshold_pe,
-                                 bool use_waveforms)
+                                 bool use_waveforms,
+                                 bool waveform_timing_only)
     : EventSource(filename, max_events, subarray, load_simulated_showers),
-      saturation_threshold_pe(saturation_threshold_pe)
+      saturation_threshold_pe(saturation_threshold_pe),
+      waveform_timing_only(waveform_timing_only)
 {
+    if (waveform_timing_only && !use_waveforms)
+        throw std::invalid_argument("waveform_timing_only requires loading waveforms");
     if (!std::isfinite(saturation_threshold_pe) || saturation_threshold_pe <= 0.) {
         throw std::invalid_argument("saturation_threshold_pe must be finite and positive");
     }
@@ -496,7 +500,13 @@ LactEventSource::get_observation_timing(long long event_id) const
     }
     for (const auto row_index : event_it->second) {
         const auto& obs = observations.at(row_index);
-        result.emplace(obs.telescope_id, obs.observation_timing);
+        auto timing = obs.observation_timing;
+        if (waveform_timing_only) {
+            const auto wf = waveforms.find({event_id, obs.telescope_id});
+            if (wf != waveforms.end())
+                timing.waveform_reference_time_ns = wf->second.reference_time_ns;
+        }
+        result.emplace(obs.telescope_id, timing);
     }
     return result;
 }
@@ -506,6 +516,7 @@ void LactEventSource::load_waveforms()
     auto* cfg_tree = static_cast<TTree*>(file->Get("waveform_config"));
     if (cfg_tree != nullptr && cfg_tree->GetEntries() > 0) {
         std::string* sample_unit = nullptr;
+        std::string* time_reference = nullptr;
         std::string* template_time_reference = nullptr;
         std::vector<double>* time_centers = nullptr;
         std::vector<double>* reference_pulse_time = nullptr;
@@ -522,7 +533,9 @@ void LactEventSource::load_waveforms()
                              &reference_pulse_time);
         set_branch_if_exists(cfg_tree, "reference_pulse_amplitude",
                              &reference_pulse_amplitude);
+        set_branch_if_exists(cfg_tree, "time_reference", &time_reference);
         cfg_tree->GetEntry(0);
+        waveform_config.time_reference = time_reference ? *time_reference : "";
         waveform_config.available = true;
         waveform_config.sample_unit = sample_unit ? *sample_unit : "";
         waveform_config.template_time_reference =
@@ -608,6 +621,7 @@ void LactEventSource::load_waveforms()
     set_branch_if_exists(tree, "telescope_id", &row.telescope_id);
     set_branch_if_exists(tree, "n_pixels_camera", &row.n_pixels_camera);
     set_branch_if_exists(tree, "n_time_bins", &row.n_time_bins);
+    set_branch_if_exists(tree, "reference_time_ns", &row.reference_time_ns);
     set_branch_if_exists(tree, "pixel_id", &pixel_id);
     set_branch_if_exists(tree, "time_bin", &time_bin);
     tree->SetBranchAddress(has_sample_value ? "sample_value" : "pe",
@@ -911,7 +925,7 @@ ArrayEvent LactEventSource::get_event(int index)
             break;
         }
     }
-    if (!use_waveform_readout) {
+    if (!use_waveform_readout || waveform_timing_only) {
         event.dl0 = DL0Event();
     }
 
@@ -955,11 +969,13 @@ ArrayEvent LactEventSource::get_event(int index)
                 // the same scale as the no-waveform DL0 path, which stores
                 // observations.image_time_peak_ns already in absolute ns.
                 double time_offset_ns = 0.0;
-                if (std::isfinite(obs.observation_timing.reference_time_ns) &&
-                    !waveform_config.time_centers_ns.empty()) {
-                    time_offset_ns =
-                        obs.observation_timing.reference_time_ns +
-                        waveform_config.time_centers_ns.front();
+                double reference = obs.observation_timing.reference_time_ns;
+                if (waveform_timing_only) {
+                    const double saved = waveforms.at({obs.event_id, obs.telescope_id}).reference_time_ns;
+                    if (std::isfinite(saved)) reference = saved;
+                }
+                if (std::isfinite(reference) && !waveform_config.time_centers_ns.empty()) {
+                    time_offset_ns = reference + waveform_config.time_centers_ns.front();
                 }
                 event.r1->add_tel(obs.telescope_id,
                                   R1Camera{static_cast<int>(waveform.rows()),
@@ -968,7 +984,9 @@ ArrayEvent LactEventSource::get_event(int index)
                                            std::move(gain_selection),
                                            time_offset_ns, saturated, saturation_threshold_pe});
             }
-            else {
+            // Timing-only readout retains R1, but DL0 and all downstream
+            // charge processing must be identical to use_waveforms=False.
+            if (event.dl0) {
                 event.dl0->add_tel(obs.telescope_id,
                                    DL0Camera{.image = image, .peak_time = peak_time,
                                              .saturation_mask = saturated,

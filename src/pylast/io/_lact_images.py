@@ -111,14 +111,15 @@ def _peak_sample(c1, r1, dl0):
     return result
 
 
-def _pixel_times(dl1, dl0, r1, c1, timing, axis):
+def _pixel_times(dl1, dl0, r1, c1, timing, axis, *, timing_only=False, simulated=True):
     """Keep native DL0/DL1 untouched. ROOT camera times share the first p.e. as zero."""
     first = timing.get("time_first_ns", math.nan)
     # Subtract in double precision before casting to the ROOT vector type.
     extracted = _vector(dl0, "peak_time", np.float64)
     if not extracted.size:
         extracted = _vector(dl1, "peak_time", np.float64)
-    relative = (extracted - first).astype(np.float32)
+    # Measured C1 times are already relative to the start of the readout.
+    relative = (extracted - first if simulated else extracted).astype(np.float32)
     if axis is None:
         # Integrated LACT_sim images carry the producer's sampled peak, not
         # a waveform centroid. Measured C1 can supply a sample without a clock.
@@ -127,6 +128,10 @@ def _pixel_times(dl1, dl0, r1, c1, timing, axis):
     wave = np.asarray(r1.waveform)
     if wave.ndim != 2 or not wave.shape[1]:
         raise ValueError("Expected a pixel by sample waveform")
+    if timing_only:
+        # R1 differs from the recorded mV by a constant positive factor.
+        # It cancels in the weighted time and does not change the maximum.
+        wave = np.where(np.isfinite(wave) & (wave > 0), wave, 0.)
     index = wave.argmax(axis=1)
     signal = wave[np.arange(len(index)), index] > 0
     sample = np.where(signal, index, np.nan).astype(np.float32)
@@ -137,17 +142,48 @@ def _pixel_times(dl1, dl0, r1, c1, timing, axis):
             raise ValueError("Waveform time axis and sample count disagree")
         # Centers include the pre-trigger window. Their origin may be the
         # first p.e., image mean, or another camera reference.
-        reference = timing.get("reference_time_ns", axis.get("reference_time_ns", math.nan))
-        peak[signal] = centers[index[signal]] + (reference - first)
+        reference = (axis["reference_time_ns"] if timing_only else
+                     timing.get("reference_time_ns", axis.get("reference_time_ns", math.nan)))
+        centers = centers + (reference - first)
+        peak[signal] = centers[index[signal]]
+    if timing_only:
+        mean = np.full(len(index), np.nan)
+        if centers.size:
+            np.divide(wave @ centers, wave.sum(axis=1), out=mean, where=signal)
+        return sample, peak, mean.astype(np.float32)
     # The native waveform extractor reports the weighted mean in peak_time.
     return sample, peak, relative
 
 
-def _pixels(dl1, dl0, mc, r1, c1, timing, axis):
+def live_pixel_timing(event, source, timings):
+    """Use the same pixel clock for raw event plots and ROOT export."""
+    dl1 = getattr(getattr(event, "dl1", None), "tels", {})
+    dl0 = getattr(getattr(event, "dl0", None), "tels", {})
+    r1 = getattr(getattr(event, "r1", None), "tels", {})
+    c1 = getattr(getattr(event, "c1", None), "tels", {})
+    simulated = getattr(event, "simulation", None) is not None
+    timing_only = getattr(source, "use_waveforms", None) == "timing"
+    get_axis = getattr(source, "get_waveform_timing", None)
+    result = {}
+    for tid in dl1.keys() | dl0.keys() | (r1.keys() if simulated else set()):
+        timing = timings.get(tid, {})
+        axis = None
+        if simulated and getattr(r1.get(tid), "waveform", None) is not None:
+            if timing_only:
+                axis = source.get_waveform_timing(event, tid, observation=timing)
+            else:
+                axis = get_axis(int(event.event_id), tid) if get_axis else {}
+        sample, peak, mean = _pixel_times(
+            dl1.get(tid), dl0.get(tid), r1.get(tid), c1.get(tid), timing, axis,
+            timing_only=timing_only, simulated=simulated)
+        result[tid] = dict(peak_time=peak, mean_time=mean, peak_sample=sample)
+    return result
+
+
+def _pixels(dl1, dl0, mc, r1, times):
     charge = _vector(dl1, "image")
     if not charge.size:
         charge = _vector(dl0, "image")
-    sample, peak, mean = _pixel_times(dl1, dl0, r1, c1, timing, axis)
     # A DL0-only camera contributes no pixels to a DL1 image. A parameter-only
     # DL1 row, however, cannot tell us which pixels were retained.
     clean = np.zeros(charge.size, dtype=bool) if dl1 is None else _vector(dl1, "mask", bool)
@@ -159,7 +195,7 @@ def _pixels(dl1, dl0, mc, r1, c1, timing, axis):
         if saturated.size:
             break
     return dict(
-        charge=charge, peak_time=peak, mean_time=mean, peak_sample=sample,
+        charge=charge, **times,
         clean_mask=clean, saturation_mask=saturated,
         mc_charge=truth,
     )
@@ -172,11 +208,12 @@ def image_rows(event, *, write_images, source=None):
     pointing = getattr(getattr(event, "pointing", None), "tels", {})
     simulation = getattr(getattr(event, "simulation", None), "tels", {})
     r1 = getattr(getattr(event, "r1", None), "tels", {})
-    c1 = getattr(getattr(event, "c1", None), "tels", {}) if write_images else {}
     get_timing = getattr(source, "get_observation_timing", None)
-    get_axis = getattr(source, "get_waveform_timing", None)
     timings = get_timing(int(event.event_id)) if get_timing else {}
-    simulated = getattr(event, "simulation", None) is not None
+    if write_images:
+        # Flat products already store relative times. Never rebase them again.
+        get_pixels = getattr(source, "get_pixel_timing", None)
+        times = get_pixels(event) if get_pixels else live_pixel_timing(event, source, timings)
     images, pixels = {}, {}
     for tel_id in sorted(dl1.keys() | dl0.keys()):
         timing = timings.get(tel_id, {})
@@ -207,10 +244,7 @@ def image_rows(event, *, write_images, source=None):
             if flag is not None:
                 row["saturated"] = int(flag)
         if write_images:
-            axis = None
-            if simulated and getattr(r1.get(tel_id), "waveform", None) is not None:
-                axis = get_axis(int(event.event_id), tel_id) if get_axis else {}
-            pix = _pixels(camera, calibrated, mc, r1.get(tel_id), c1.get(tel_id), timing, axis)
+            pix = _pixels(camera, calibrated, mc, r1.get(tel_id), times.get(tel_id, {}))
             if len({values.size for values in pix.values() if values.size}) > 1:
                 raise ValueError(f"Inconsistent pixel vector lengths for telescope {tel_id}")
             if pix["saturation_mask"].size:

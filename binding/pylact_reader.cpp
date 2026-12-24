@@ -159,7 +159,7 @@ void restore_truth(SimulatedEvent& sim, const nb::dict& run, const nb::dict& row
 using CameraSelection = std::unordered_map<int, std::optional<DL1Camera>>;
 
 void add_camera(ArrayEvent& event, const nb::dict& row, const nb::dict& pixels,
-                CameraSelection& calibrated) {
+                CameraSelection& calibrated, bool image_pe) {
     const int id = integer(row, "tel_id"), n = integer(row, "n_pixels");
     if (!event.pointing->add_tel(id, radians(row, "tel_pointing_az"), radians(row, "tel_pointing_alt")))
         throw std::invalid_argument("Duplicate telescope in event");
@@ -175,6 +175,7 @@ void add_camera(ArrayEvent& event, const nb::dict& row, const nb::dict& pixels,
     if (event.simulation) {
         auto& sim = *event.simulation;
         auto& mc = *sim.add_tel(id);
+        if (image_pe) mc.detector_image_pe = image.cast<double>();
         mc.impact_parameter = value(row, "mc_impact");
         mc.true_image_pe = vector_field<double>(pix, "mc_charge", n);
         mc.saturation_mask = saturated;
@@ -224,7 +225,10 @@ ArrayEvent build_event(const nb::dict& run, const nb::dict& row,
     // container traversal as the LACT_sim source, Calibrator and ImageProcessor.
     // Even a camera rejected at cleaning participates in the DL0 iteration.
     CameraSelection calibrated;
-    if (event.simulation && value(run, "sampling_interval") > 0) {
+    // A sampling clock may be present for timing only. In that case DL0
+    // was built directly from observations.image_pe without a Calibrator.
+    const bool image_pe = run.contains("_image_pe") && nb::cast<bool>(run["_image_pe"]);
+    if (event.simulation && !image_pe && value(run, "sampling_interval") > 0) {
         std::unordered_map<int, nb::dict> readout;
         for (auto item : images) {
             auto camera = nb::cast<nb::dict>(item);
@@ -232,9 +236,9 @@ ArrayEvent build_event(const nb::dict& run, const nb::dict& row,
                 throw std::invalid_argument("Duplicate telescope in readout");
         }
         for (const auto& [id, camera] : readout)
-            add_camera(event, camera, pixels, calibrated);
+            add_camera(event, camera, pixels, calibrated, false);
     } else {
-        for (auto item : images) add_camera(event, nb::cast<nb::dict>(item), pixels, calibrated);
+        for (auto item : images) add_camera(event, nb::cast<nb::dict>(item), pixels, calibrated, image_pe);
     }
     event.dl1.emplace();
     for (auto& [id, camera] : calibrated)

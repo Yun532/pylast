@@ -93,6 +93,15 @@ class LactRealEventSource:
     def get_triggered_tels(self, event_or_id):
         return (self.telescope_id,)
 
+    @property
+    def sampling_interval_ns(self):
+        return self._sampling_interval_ns
+
+    def get_pixel_timing(self, event):
+        """Use the calibrated peak times when the sampling period is known."""
+        from ._lact_images import live_pixel_timing
+        return live_pixel_timing(event, self, {})
+
     def get_waveform_timing(self, event_or_id, telescope_id):
         if int(telescope_id) != self.telescope_id or self._sampling_interval_ns <= 0:
             return {}

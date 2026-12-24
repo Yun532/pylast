@@ -38,24 +38,32 @@
 | `mc_charge` | 模拟中的初级切伦科夫光电子真值，单位 p.e.，不含夜天光。实测无此真值。 |
 | `clean_mask` | 清洗保留的像素。显示清洗图时使用 `charge * clean_mask`。 |
 
-生成模拟样例时用 `LactEventSource(path, use_waveforms=False)`。1115 run 1001 和 0803 run 20311 都从 LACT_sim 的 `observations.image_pe` 取得相机图像，按像素编号展开后直接进入 DL0。清洗、Hillas 参数、重建和写出的 `charge` 使用同一份电荷。即使输入有波形，也跳过波形读取和积分。该模式默认在 `run.calib_version` 记录 `LACT_sim observations.image_pe`。
+1115 和 0803 模拟样例都将 LACT_sim 的 `observations.image_pe` 按像素编号展开到 DL0。清洗、Hillas 参数、重建和写出的 `charge` 使用同一份电荷。触发镜保留完整相机，未触发镜不增加逐镜记录。按需选择 `LactEventSource` 的读取方式。
+
+| `use_waveforms` | 有波形时的电荷和时间 | 是否调用 `Calibrator` |
+|---|---|---|
+| `"timing"` | 1115 样例。DL0 直接使用 `image_pe`，仅用 R1 波形计算像素时间。 | 否 |
+| `False` | 跳过波形读取。DL0 使用 `image_pe`，峰时取自 `image_time_peak_ns`。 | 否 |
+| `True`（默认） | 保留原有 R1 波形分析流程，由提取器计算电荷和积分窗口的加权时间。 | 是 |
+
+输入没有波形树时，三种模式都使用 `image_pe`，不调用 `Calibrator`。例如 0803 样例没有波形均时。时间模式将电荷来源、峰时和均时的定义写入 `run.calib_version`，将采样间隔写入 `run.sampling_interval`，不增加树或分支。
 
 `plot_raw_images` 默认的 `auto` 在原始模拟 ROOT 上优先使用 `observations.image_pe`，读回合并版时使用 `charge`。查看模拟真值用 `image_level="truth"`。旧版 1115 run 1001 样例的 `charge` 来自 `FullWaveFormExtractor` 对 30 个 4 ns 采样点的积分，可能与 `image_pe` 有差异。读回时保留原文件中的值。请根据运行记录判断电荷来源，文件格式版本只描述表结构。
 
 ### 相机时间
 
-每个事例的每台望远镜分别以首个切伦科夫光电子到达为 0 ns。三个时间字段的单位都是 ns，独立于观测事例的 Rabbit 时间和 UTC。
+模拟事例的每台望远镜分别以首个切伦科夫光电子到达为 0 ns。实测相机只有在标定时给出 `sampling_interval_ns` 才能将采样序号换算成相对读出起点的 ns。两者都独立于事例的 Rabbit 时间和 UTC。
 
 | 字段 | 含义 |
 |---|---|
 | `tel_events.time_first_ns` | 原始 `observations.time_first_ns`，即该镜在模拟事例时间轴上的零点，可为负。 |
-| `pixels.peak_time` | 直接读 `image_pe` 时沿用 LACT_sim 的 `image_time_peak_ns`。使用波形时取最大正振幅所在采样区间的中心时刻。两者都减去该镜零点。 |
-| `pixels.mean_time` | 波形提取器在原积分窗口内计算的正振幅加权时间，减去该镜零点。未提供波形加权时间时为空数组。 |
+| `pixels.peak_time` | 使用波形时取最大正振幅所在采样区间的中心时刻。跳过波形时取 LACT_sim 的 `image_time_peak_ns`。两者都减去该镜零点。 |
+| `pixels.mean_time` | `"timing"` 模式在完整读出窗口内，用正振幅对采样中心时间加权。原波形标定流程沿用提取器选择的积分窗口。无波形时为空数组。 |
 | `pixels.peak_sample` | 从 0 开始的峰值采样点编号。没有波形和原始峰位编号时为空数组。 |
 
 比较不同望远镜时，按 `run_id, event_id, tel_id` 关联 `tel_events` 和 `pixels`，将各镜的 `time_first_ns` 加回局部时间。拆分版的零点在 DL1，像素时间在 DL1 image。缺少首光电子时刻时，无法换算的时间为 NaN。没有正信号的模拟像素也写 NaN。不要用首个非空像素的峰值代替首个光电子时刻。
 
-例如，采样窗口为 −20 至 +100 ns，间隔为 4 ns，参考时刻为首光电子时，第 0 个采样中心为 −18 ns，第 5 个为 +2 ns。换零点不改变积分、清洗和重建，也不截去负值。
+采样中心时间取 `waveform_config.time_centers_ns + waveforms.reference_time_ns - observations.time_first_ns`。无波形参考时刻时按相机参考时刻和配置换算。1115 的采样窗口为 −20 至 +100 ns，间隔为 4 ns，第 0 个采样中心为 −18 ns，第 5 个为 +2 ns。使用窗口内的最大正振幅，不外推窗口外的峰值。波形无正值时，即使有 PE，三个像素时间量也写 NaN。
 
 读取旧文件时先检查版本。v0.4 中 1115 波形样例的 `peak_time` 是模拟事例时间轴上的加权时间，对应 v0.5 的 `mean_time + time_first_ns`。0803 无波形样例的旧 `peak_time` 对应 v0.5 的 `peak_time + time_first_ns`。
 
@@ -160,7 +168,7 @@ from pylast.io import LactEventSource, LactDataWriter
 from pylast.image import ImageProcessor
 from pylast.reco import ShowerProcessor
 
-source = LactEventSource(str(input_root), use_waveforms=False)
+source = LactEventSource(str(input_root), use_waveforms="timing")
 image_processor = ImageProcessor(source.subarray, config_str=json.dumps(image_cfg))
 processor = ShowerProcessor(source.subarray, config_str=json.dumps(reco_cfg))
 
@@ -198,6 +206,24 @@ with LactDataWriter(
 重建器提供的明确原因优先。0803 的 run 20311 和 1115 的 run 1001 生产日志均为 CORSIKA 7.7410，未启用 SLANT，纵向步长 20 g/cm²。`mc_x_max` 取电子与正电子总数峰值所在格的中心，为垂直深度。`x_max` 由估计海拔换算为垂直深度。两者可按垂直深度比较，但应保留真值的分档信息，不额外乘除 cos(20°)。其他模拟批次需先检查其输入约定。
 
 ## 读取和关联
+
+### 画相机时间
+
+`tel_id` 直接使用 ROOT 的零起始台号。省略台号时，画出该事例有有效时间的所有读出相机。默认使用清洗前的像素，`cleaned=True` 对两幅图应用相同的 DL1 掩码。灰色表示缺失时间，0 ns 和负时间仍显示颜色。
+
+```python
+from pylast.io import LactDataReader
+from pylast.visualize import plot_time_images
+
+with LactDataReader("run001001.0001.merged.root") as source:
+    event = source.by_id(7303)
+    plot_time_images(event, source=source, tel_id=15, show_charge=True)
+    plot_time_images(event, source=source, tel_id=15, quantity="mean_time")
+    times = source.get_pixel_timing(event)[15]
+    print(times["peak_sample"][622], times["peak_time"][622], times["mean_time"][622])
+```
+
+对原始 `LactEventSource` 读出的事例也可以调用同一画图函数。合并版或拆分版从文件直接取相对时间。使用拆分版时同时提供 `image_file`。缺少 `time_first_ns` 的旧模拟文件只在 `pixels(i)` 保留原有时间列，不将绝对时间当成相对峰时画出。若实测文件只有采样序号，使用 `quantity="peak_sample"`，纵向色条为从 0 开始的序号。实测时间图只显示电荷大于零的像素，避免未检出脉冲的占位序号 0 被着色。
 
 ### 用 LactDataReader 从 DL1 继续处理
 

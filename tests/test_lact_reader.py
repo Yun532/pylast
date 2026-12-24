@@ -1,4 +1,5 @@
 """Round-trip flat LACT products without external data or reconstruction models."""
+import json
 from types import SimpleNamespace as NS
 
 import numpy as np
@@ -147,6 +148,69 @@ def test_simulation_truth_and_camera_time(instrument, tmp_path):
         assert restored.simulation.shower_event_id == 5
         np.testing.assert_equal(restored.simulation.tels[7].true_image_pe, np.arange(9.))
         np.testing.assert_equal(source.pixels(0)[7]["peak_time"], np.arange(9.) + 2.)
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_direct_image_timing_round_trip(instrument, tmp_path, split):
+    ev = event(501)
+    ev.dl1.tels[7] = camera(120.)
+    ev.simulation = NS(shower=NS(energy=4., alt=1.2, az=.4, shower_primary_id=1),
+                       tels={7: NS(true_image_pe=np.arange(9.))})
+    times = dict(peak_time=np.array([2., 6., 10.] + [np.nan] * 6, np.float32),
+                 mean_time=np.array([3., 7., 11.] + [np.nan] * 6, np.float32),
+                 peak_sample=np.array([5., 6., 7.] + [np.nan] * 6, np.float32))
+    instrument.get_observation_timing = lambda eid: {7: dict(time_first_ns=-90.)}
+    instrument.get_pixel_timing = lambda event: {7: times}
+    meta = dict(sampling_interval=4., calib_version='{"charge":"LACT_sim observations.image_pe"}')
+    with LactDataWriter(instrument, tmp_path, output_mode="all", metadata=meta) as writer:
+        writer(ev)
+    options = dict(image_file=writer.paths["dl1_image"]) if split else {}
+    with LactDataReader(writer.paths["dl1" if split else "merged"], **options) as source:
+        restored = source.by_id(501)
+        np.testing.assert_equal(restored.simulation.tels[7].detector_image_pe, ev.dl1.tels[7].image)
+        np.testing.assert_equal(restored.dl0.tels[7].peak_time, times["peak_time"])
+        for k, expected in times.items():
+            np.testing.assert_equal(source.get_pixel_timing(restored)[7][k], expected)
+        with LactDataWriter(source, tmp_path / "again", output_mode="merged") as copy:
+            copy(restored)
+    with LactDataReader(copy.paths["merged"]) as reread:
+        assert reread.run["sampling_interval"] == 4.
+        assert reread.get_observation_timing(501)[7]["time_first_ns"] == -90.
+        for k, expected in times.items():
+            np.testing.assert_equal(reread.get_pixel_timing(501)[7][k], expected)
+
+
+def test_reclean_repeats_hillas_pair_order(instrument, tmp_path):
+    from pylast.reco import ShowerProcessor
+
+    # Reuse the readout IDs of 1115 event 7303. Some share a hash bucket.
+    ev = event(7303)
+    camera_description = instrument.subarray.tels[2]
+    for tid in [*range(12, 24), 34]:
+        instrument.subarray.tels[tid] = camera_description
+        instrument.subarray.tel_positions[tid] = [tid * 4., tid % 5 * 20., 0.]
+        ev.pointing.tels[tid] = ev.pointing.tels[2]
+        image = np.full((3, 3), 12.)
+        image[tid % 3, :] += 20 + tid
+        if tid % 2:
+            image = image.T
+        ev.dl0.tels[tid] = NS(image=image.ravel(), peak_time=np.zeros(9))
+    with LactDataWriter(instrument, tmp_path, output_mode="merged") as writer:
+        writer(ev)
+    with LactDataReader(writer.paths["merged"]) as src:
+        event_in = src[0]
+        clean = ImageProcessor(src.subarray)
+        hillas = ShowerProcessor(src.subarray, config_str=json.dumps({
+            "GeometryReconstructionTypes": ["HillasReconstructor"],
+            "HillasReconstructor": {"ImageQuery": "hillas_intensity > 0", "use_fake_hillas": False},
+        }))
+        orders = []
+        for _ in range(2):
+            clean(event_in)
+            hillas(event_in)
+            orders.append(list(event_in.dl2.geometry["HillasReconstructor"].telescopes))
+        assert len(orders[0]) == len(ev.dl0.tels)
+        assert orders[0] == orders[1]
 
 
 @pytest.mark.parametrize("product, option", [("dl1_image", "image_file"), ("dl2", "dl2_file")])

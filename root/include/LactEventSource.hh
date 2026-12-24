@@ -39,6 +39,7 @@ public:
 
     struct ObservationTimingRow {
         double reference_time_ns = std::numeric_limits<double>::quiet_NaN();
+        double waveform_reference_time_ns = std::numeric_limits<double>::quiet_NaN();
         double time_first_ns = std::numeric_limits<double>::quiet_NaN();
         double time_mean_ns = std::numeric_limits<double>::quiet_NaN();
         double time_rms_ns = std::numeric_limits<double>::quiet_NaN();
@@ -59,7 +60,8 @@ public:
                     bool load_simulated_showers,
                     bool allow_legacy_cherenkov_alias,
                     double saturation_threshold_pe = default_saturation_threshold_pe,
-                    bool use_waveforms = true);
+                    bool use_waveforms = true,
+                    bool waveform_timing_only = false);
     ~LactEventSource() override;
 
     void open_file() override;
@@ -147,6 +149,7 @@ private:
     struct WaveformRow {
         long long event_id = 0;
         int telescope_id = 0;
+        double reference_time_ns = std::numeric_limits<double>::quiet_NaN();
         int n_pixels_camera = 0;
         int n_time_bins = 0;
         std::vector<int> pixel_id;
@@ -154,11 +157,13 @@ private:
         std::vector<float> sample_value;
     };
 
+public:
     struct WaveformConfig {
         bool available = false;
         int n_time_bins = 1;
         double time_bin_width_ns = 1.0;
         std::string sample_unit;
+        std::string time_reference;
         double single_pe_area_mv_ns = 0.0;
         std::string template_time_reference;
         std::vector<double> time_centers_ns;
@@ -166,6 +171,11 @@ private:
         std::vector<double> reference_pulse_amplitude;
     };
 
+    const WaveformConfig* get_waveform_config() const {
+        return has_waveform_tree ? &waveform_config : nullptr;
+    }
+
+private:
     void load_schema();
     void load_camera_pixels();
     void load_optics();
@@ -185,6 +195,7 @@ private:
 
     std::unique_ptr<TFile> file;
     double saturation_threshold_pe;
+    bool waveform_timing_only;
     std::string schema_name;
     int schema_version = 0;
     std::string profile;

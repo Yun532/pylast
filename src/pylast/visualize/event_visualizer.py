@@ -45,8 +45,8 @@ def _style_camera_axis(ax):
     ax.tick_params(axis="both", labelsize=_CAMERA_TICK_SIZE)
 
 
-def _style_camera_colorbar(colorbar):
-    colorbar.set_label("Charge [p.e.]", size=_CAMERA_LABEL_SIZE)
+def _style_camera_colorbar(colorbar, label="Charge [p.e.]"):
+    colorbar.set_label(label, size=_CAMERA_LABEL_SIZE)
     colorbar.ax.tick_params(labelsize=_CAMERA_TICK_SIZE)
 
 
@@ -2158,6 +2158,82 @@ class EventVisualizer:
         self._finish(fig, output_path, show)
         return fig, axes
 
+    def plot_time_images(
+        self, event, *, tel_id=None, quantity="peak_time", show_charge=False,
+        cleaned=False, output_path=None, show=True,
+    ):
+        """Plot pixel timing, optionally alongside charge, using native ROOT tel_id keys.
+
+        With no tel_id, show all readouts with valid times on a common time scale.
+        Missing times stay masked. Zero and negative times are valid samples.
+        """
+        labels = {"peak_time": "Peak time [ns]", "mean_time": "Mean time [ns]",
+                  "peak_sample": "Peak sample [index]"}
+        if quantity not in labels:
+            raise ValueError(f"quantity must be one of {tuple(labels)}")
+        if tel_id is not None and (isinstance(tel_id, (bool, np.bool_))
+                                   or not isinstance(tel_id, (int, np.integer))):
+            raise ValueError("tel_id must be a zero-based telescope ID")
+        if not hasattr(self.source, "get_pixel_timing"):
+            raise ValueError("Pixel timing requires a LACT source with timing information")
+        timing = self.source.get_pixel_timing(event)
+        panels = []
+        for tid in sorted(timing) if tel_id is None else [int(tel_id)]:
+            if tid not in self.tel_geoms or tid not in timing:
+                raise ValueError(f"No camera readout for tel_id={tid}")
+            geom = self.tel_geoms[tid]
+            values = np.asarray(timing[tid].get(quantity, []), dtype=float)
+            if not values.size:
+                continue
+            if values.shape != geom.pix_x.shape:
+                raise ValueError(f"Incomplete {quantity} for tel_id={tid}")
+            if cleaned:
+                dl1 = getattr(getattr(event, "dl1", None), "tels", {}).get(tid)
+                mask = _to_numpy(getattr(dl1, "mask", []), dtype=bool)
+                if mask.shape != values.shape:
+                    continue
+                values = np.where(mask, values, np.nan)
+            charge = None
+            measured = getattr(event, "simulation", None) is None
+            if show_charge or measured:
+                charge = _image_from_event(event, tid, "dl1" if cleaned else "auto")
+                if charge.shape != values.shape:
+                    raise ValueError(f"No matching charge image for tel_id={tid}")
+                if measured:
+                    # eventShow can encode a missing pulse with PeakPos=0.
+                    # Keep a genuine sample 0 if the pixel has signal.
+                    values = np.where(charge > 0, values, np.nan)
+            if not np.isfinite(values).any():
+                continue
+            panels.append((tid, values, charge))
+        if not panels:
+            raise ValueError(f"No valid {quantity} for this selection. Check pixel data and sampling clock.")
+
+        times = np.concatenate([row[1][np.isfinite(row[1])] for row in panels])
+        lo, hi = times.min(), times.max()
+        norm = Normalize(lo, hi) if lo != hi else Normalize(lo - .5, hi + .5)
+        colors = plt.cm.viridis.with_extremes(bad=_CAMERA_BACKGROUND)
+        cols = 2 if show_charge else min(3, len(panels))
+        rows = len(panels) if show_charge else int(np.ceil(len(panels) / cols))
+        fig, grid = plt.subplots(rows, cols, figsize=(7 * cols, 6 * rows), squeeze=False)
+        axes = grid.ravel()
+        for i, (tid, values, charge) in enumerate(panels):
+            geom = self.tel_geoms[tid]
+            title = f"Event {_event_label(event)}     tel_id {tid}"
+            if show_charge:
+                ax = axes[2 * i]
+                self._draw_camera_image(ax, geom, charge, *self._image_norm(charge))
+                ax.set_title(title, pad=12)
+            ax = axes[2 * i + 1 if show_charge else i]
+            self._draw_camera_image(ax, geom, values, norm, colors,
+                                    mask_zero=False, colorbar_label=labels[quantity])
+            ax.set_title(title, pad=12)
+        for ax in axes[len(panels) * (2 if show_charge else 1):]:
+            ax.axis("off")
+        fig.tight_layout(pad=1.2)
+        self._finish(fig, output_path, show)
+        return fig, axes
+
     def plot_image_detail(
         self, event, tel_id: int, output_path: Optional[str] = None,
         image_level: str = "dl1", zoom: bool = False, cmap: str = "plasma",
@@ -2638,11 +2714,15 @@ class EventVisualizer:
             )
         return self._verts_cache[key]
 
-    def _draw_camera_image(self, ax, tel_geom: TelescopeGeometry, image: np.ndarray, norm, cmap, add_colorbar: bool = True):
+    def _draw_camera_image(self, ax, tel_geom: TelescopeGeometry, image: np.ndarray, norm, cmap,
+                           add_colorbar: bool = True, *, mask_zero=True, colorbar_label="Charge [p.e.]"):
         verts = self._vertices_for(tel_geom)
+        values = np.ma.masked_invalid(np.ma.asarray(image, dtype=float))
+        if mask_zero:
+            values = np.ma.masked_equal(values, 0)
         pc = PolyCollection(
             verts,
-            array=np.ma.masked_invalid(np.ma.masked_equal(np.ma.asarray(image, dtype=float), 0)),
+            array=values,
             cmap=cmap,
             norm=norm,
             edgecolor=self.edge_color if self.outline_pixels else "none",
@@ -2656,7 +2736,7 @@ class EventVisualizer:
             cax = divider.append_axes("right", size="5%", pad=1.15 if self.enable_secondary_axes else 0.15)
             sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
             sm.set_array([])
-            _style_camera_colorbar(plt.colorbar(sm, cax=cax))
+            _style_camera_colorbar(plt.colorbar(sm, cax=cax), colorbar_label)
 
     def _draw_camera_frame(self, ax, tel_geom: TelescopeGeometry, edgecolor=(0, 0, 0, 0.35), lw: float = 0.25, zorder: int = 1):
         verts = self._vertices_for(tel_geom)

@@ -2,11 +2,24 @@
 
 from contextlib import ExitStack
 from functools import cached_property
+import json
+import math
 from operator import index as to_index
 
 import numpy as np
 
 from ._lact_schema import branches
+
+
+def _uses_image_pe(run):
+    """Both direct-image modes have the same DL0 order, even with a clock."""
+    label = run.get("calib_version", "")
+    if isinstance(label, str) and label.startswith("{"):
+        try:
+            label = json.loads(label).get("charge")
+        except ValueError:
+            return False
+    return label == "LACT_sim observations.image_pe"
 
 
 def _rows(arrays):
@@ -113,6 +126,7 @@ class LactDataReader:
         self.input_filename = str(path)
         self._files = ExitStack()
         self._closed = False
+        self._timing_index, self._timing = None, {}
 
         def open_file(filename):
             return self._files.enter_context(uproot.open(filename, array_cache=None))
@@ -155,6 +169,7 @@ class LactDataReader:
             self._events, self._images = table("events"), table("tel_events")
             self.has_dl2 = "reco_valid" in self._events.names
             self.has_images = self._pixels is not None
+            self._native_run = dict(self.run, _image_pe=_uses_image_pe(self.run))
             self._files = self._files.pop_all()
 
     def __enter__(self):
@@ -166,6 +181,7 @@ class LactDataReader:
 
     def close(self):
         self._files.close()
+        self._timing_index, self._timing = None, {}
         self._closed = True
 
     def _check_open(self):
@@ -258,6 +274,43 @@ class LactDataReader:
         start, stop = self._offsets[i:i+2]
         return tuple(self._images.keys["tel_id"][start:stop].tolist())
 
+    def get_observation_timing(self, event_or_id):
+        """Return each readout's original simulation time origin in ns."""
+        i = self._locate(getattr(event_or_id, "event_id", event_or_id))
+        start, stop = self._offsets[i:i+2]
+        return {row["tel_id"]: {"time_first_ns": row.get("time_first_ns", math.nan)}
+                for row in self._images.rows(start, stop)}
+
+    @property
+    def sampling_interval_ns(self):
+        return self.run.get("sampling_interval", math.nan)
+
+    def get_pixel_timing(self, event_or_id):
+        """Return saved times and zero-based samples keyed by tel_id, without rebasing."""
+        i = self._locate(getattr(event_or_id, "event_id", event_or_id))
+        if not self.has_images:
+            return {}
+        if i != self._timing_index:
+            self._remember_timing(i, self.pixels(i))
+        return {tid: {name: values.copy() for name, values in row.items()}
+                for tid, row in self._timing.items()}
+
+    def _remember_timing(self, index, pixels):
+        # Avoid a second ROOT read when plotting or re-exporting a loaded event.
+        keys = ("peak_time", "mean_time", "peak_sample")
+        # Pre-v0.5 MC called an absolute extractor time "peak_time". Its
+        # camera zero is missing. Leave the original vector available via pixels().
+        if self.run["data_type"] == "mc" and "time_first_ns" not in self._images.names:
+            keys = ("peak_sample",)
+        self._timing = {tid: {key: row[key] for key in keys if key in row}
+                        for tid, row in pixels.items()}
+        self._timing_index = index
+
+    def simulation_metadata(self):
+        """Keep charge provenance and the sampling clock when re-exporting MC."""
+        return {key: self.run[key] for key in ("calib_version", "sampling_interval",
+                "mc_lact_sim_version", "mc_lact_sim_commit", "mc_config_id") if key in self.run}
+
     @cached_property
     def _pixel_order(self):
         return self._images.align(self._pixels)
@@ -292,9 +345,10 @@ class LactDataReader:
         for image in images:
             image["n_pixels"] = sizes[image["tel_id"]]
         pixels = self.pixels(i) if self.has_images else {}
+        self._remember_timing(i, pixels)
         from .. import _pylast_lact_reader as native
 
-        event = native.build_event(self.run, row, images, pixels, self.has_images)
+        event = native.build_event(self._native_run, row, images, pixels, self.has_images)
         if self.has_dl2 and self.run.get("reco_method"):
             methods = self.run["reco_method"].split(" + ")
             native.restore_dl2(event, methods, row, images)

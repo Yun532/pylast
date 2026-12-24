@@ -55,7 +55,7 @@ NSB。
 
 | 文件字段 | 含义 | pyLAST 对应 | 推荐用途 |
 | --- | --- | --- | --- |
-| ROOT `observations.image_pe` | 包含上游已模拟的 SiPM 响应的积分电荷 | `event.simulation.tels[tel_id].detector_image_pe`，无波形或设置 `use_waveforms=False` 时也写入触发镜 DL0 | 默认模拟相机图和阈值标记 |
+| ROOT `observations.image_pe` | 包含上游已模拟的 SiPM 响应的积分电荷 | `event.simulation.tels[tel_id].detector_image_pe`，无波形或设置 `use_waveforms=False`、`"timing"` 时也写入触发镜 DL0 | 默认模拟相机图和阈值标记 |
 | ROOT `observations.image_primary_cherenkov_pe` | PDE 后、饱和前的 Cherenkov 真值，不含 NSB | `event.simulation.tels[tel_id].true_image` | 真值诊断；旧文件的 `image_cherenkov_pe` 仍可读取 |
 | ROOT `observations.image_primary_nsb_pe` | 饱和前 NSB 分量 | 当前不映射到标准 pyLAST 层级 | NSB 分量诊断 |
 | ROOT `observations.image_fired_cherenkov_pe` | 微单元饱和后的 Cherenkov 整数 fired PE | 当前不映射到标准 pyLAST 层级 | 饱和诊断 |
@@ -75,14 +75,15 @@ NSB。
 
 ## 3. 无波形和有波形的区别
 
-生成模拟 ROOT 样例时设置 `use_waveforms=False`。此时即便有 `waveforms` 树，
-`LactEventSource` 也直接用 `observations.image_pe` 构建触发相机的 DL0。
-没有波形树的文件默认就走这条路径。两种情况下都跳过 `Calibrator`。
+1115 ROOT 样例使用 `use_waveforms="timing"`，从 `observations.image_pe` 构建触发镜 DL0，
+另从 R1 波形计算峰时、峰值采样点和全窗口正振幅加权均时。写入 ROOT 和画时间图都使用同一时间轴。
+若不需要波形，设置 `use_waveforms=False` 可跳过读取。没有波形树的输入直接用 LACT_sim
+保存的峰时。以上情况均跳过 `Calibrator`，详见[相机时间](lact_output_zh.md#相机时间)。
 
 ```python
 from pylast.io import LactEventSource
 
-source = LactEventSource("lact_events.root", use_waveforms=False)
+source = LactEventSource("lact_events.root", use_waveforms="timing")
 event = next(e for e in source if e.dl0 is not None and e.dl0.tels)
 tel_id = min(event.dl0.tels)
 

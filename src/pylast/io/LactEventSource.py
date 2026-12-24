@@ -1,4 +1,6 @@
 from hashlib import sha256
+import json
+import math
 import re
 
 from ..helper import LactEventSource as _NativeLactEventSource
@@ -71,14 +73,21 @@ class LactEventSource:
     For integrated-image exports pass ``use_waveforms=False``. Triggered
     cameras then take DL0 directly from observations.image_pe, even in
     files containing waveforms. Skip the waveform Calibrator in this mode.
-    The default keeps the original R1 behaviour for waveform analyses.
+    Use ``use_waveforms="timing"`` for the same DL0 with R1 available for
+    peak and mean times only. Do not run Calibrator in either image_pe mode.
+    The default True keeps the original R1 behaviour for waveform analyses.
     """
 
     def __init__(self, *args, use_waveforms=True, **kwargs):
+        if use_waveforms not in (True, False, "timing"):
+            raise ValueError('use_waveforms must be True, False or "timing"')
         self.use_waveforms = use_waveforms
-        if not use_waveforms:
+        if use_waveforms == "timing":
+            kwargs["waveform_timing_only"] = True
+        elif not use_waveforms:
             kwargs["use_waveforms"] = False
         self._source = _NativeLactEventSource(*args, **kwargs)
+        self._clock = self._source.waveform_clock if use_waveforms == "timing" else {}
         self._triggered_tels_by_event_id = {}
         self._trigger_timing_by_event_id = {}
         self._trigger_timing_loaded = False
@@ -112,7 +121,21 @@ class LactEventSource:
 
     def simulation_metadata(self):
         """Read the single LACT_sim config entry, when present, once per output run."""
-        metadata = {} if self.use_waveforms else {"calib_version": "LACT_sim observations.image_pe"}
+        metadata = {}
+        if self.use_waveforms == "timing" or not self.use_waveforms:
+            metadata["calib_version"] = "LACT_sim observations.image_pe"
+        if self._clock:
+            centers = self._clock["time_centers_ns"]
+            units = self._clock["sample_unit"] or "amplitude"
+            description = dict(charge=metadata["calib_version"],
+                               peak_time=f"maximum positive {units} bin center",
+                               mean_time=f"all stored bins weighted by positive {units}",
+                               time_zero="observations.time_first_ns",
+                               template_time_reference=self._clock["template_time_reference"])
+            if centers:
+                description.update(first_center_ns=centers[0], n_samples=len(centers))
+                metadata["sampling_interval"] = self._clock["time_bin_width_ns"]
+            metadata["calib_version"] = json.dumps(description, separators=(",", ":"))
         if not self._input_filename:
             return metadata
         import ROOT
@@ -504,7 +527,12 @@ class LactEventSource:
             ).items()
         }
 
-    def get_waveform_timing(self, event_or_id, telescope_id):
+    def get_pixel_timing(self, event):
+        """Return the triggered cameras' pixel times in LACT output units."""
+        from ._lact_images import live_pixel_timing
+        return live_pixel_timing(event, self, self.get_observation_timing(event))
+
+    def get_waveform_timing(self, event_or_id, telescope_id, *, observation=None):
         """Return the LACT waveform axis and its time-reference metadata.
 
         ``time_centers_ns`` is the axis stored in ``waveform_config``. For
@@ -515,6 +543,14 @@ class LactEventSource:
         event_id = _event_id(event_or_id)
         if event_id is None or not self.use_waveforms:
             return {}
+        if self.use_waveforms == "timing":
+            if not self._clock:
+                return {}
+            if observation is None:
+                observation = self.get_observation_timing(event_id).get(int(telescope_id), {})
+            reference = self._waveform_reference(observation)
+            return {**self._clock, "reference_time_ns": reference,
+                    "absolute_time_ns": [reference + t for t in self._clock["time_centers_ns"]]}
         self._load_root_waveform_timing()
         if not self._waveform_time_centers_ns:
             return {}
@@ -538,3 +574,12 @@ class LactEventSource:
                 for center in self._waveform_time_centers_ns
             ],
         }
+
+    def _waveform_reference(self, timing):
+        for name in ("waveform_reference_time_ns", "reference_time_ns"):
+            value = timing.get(name, math.nan)
+            if math.isfinite(value):
+                return value
+        key = {"image_first": "time_first_ns", "image_mean": "time_mean_ns"}.get(
+            self._clock.get("time_reference"))
+        return timing.get(key, math.nan)

@@ -543,6 +543,25 @@ def plot_raw_images(
     )
 
 
+def plot_time_images(
+    event, *, source=None, visualizer=None, tel_id: int | None = None,
+    quantity: str = "peak_time", show_charge: bool = False, cleaned: bool = False,
+    output_path: str | PathLike[str] | None = None, show: bool | None = None,
+):
+    """Plot peak_time, mean_time or peak_sample for one or all timed cameras.
+
+    Use the zero-based tel_id from ROOT. Set show_charge=True for a
+    side-by-side charge comparison. The default shows uncleaned pixels.
+    """
+    visualizer = _visualizer_from(source=source, visualizer=visualizer)
+    figure, axes = visualizer.plot_time_images(
+        event, tel_id=tel_id, quantity=quantity, show_charge=show_charge, cleaned=cleaned,
+        output_path=output_path, show=output_path is None if show is None else show,
+    )
+    return dict(event=event, visualizer=visualizer, figure=figure, axes=axes,
+                path=Path(output_path) if output_path is not None else None)
+
+
 def plot_gathered_images(
     event=None,
     *,
