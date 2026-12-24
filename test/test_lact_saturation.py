@@ -59,6 +59,40 @@ def simulation(tmp_path):
     return str(path)
 
 
+def test_image_pe_with_waveforms(simulation):
+    # Give the waveform a different charge from the detector image and truth.
+    with ROOT.TFile.Open(simulation, "UPDATE") as f:
+        tree = ROOT.TTree("waveforms", "")
+        event, tel = array("q", [102]), array("i", [0])
+        size, bins = array("i", [9]), array("i", [2])
+        ids = ROOT.std.vector("int")([14])
+        times = ROOT.std.vector("unsigned short")([1])
+        values = ROOT.std.vector("float")([3.5])
+        tree.Branch("event_id", event, "event_id/L")
+        tree.Branch("telescope_id", tel, "telescope_id/I")
+        tree.Branch("n_pixels_camera", size, "n_pixels_camera/I")
+        tree.Branch("n_time_bins", bins, "n_time_bins/I")
+        tree.Branch("pixel_id", ids)
+        tree.Branch("time_bin", times)
+        tree.Branch("pe", values)
+        tree.Fill()
+        f.Write()
+
+    default = LactEventSource(simulation)
+    original = default[0]
+    assert original.dl0 is None
+    assert original.r1.tels[0].waveform.sum() == 3.5
+    src = LactEventSource(simulation, use_waveforms=False)
+    event = src[0]
+    assert event.r1 is None or not event.r1.tels
+    assert list(event.dl0.tels) == [0]
+    np.testing.assert_array_equal(event.dl0.tels[0].image, event.simulation.tels[0].detector_image_pe)
+    assert event.dl0.tels[0].image[4] == 10000
+    assert event.simulation.tels[0].true_image_pe[4] == 11000
+    assert src.get_waveform_timing(event, 0) == {}
+    assert src.simulation_metadata()["calib_version"] == "LACT_sim observations.image_pe"
+
+
 def test_preserve_default_threshold(simulation):
     src = LactEventSource(simulation)
     assert src.saturation_threshold_pe == 10000

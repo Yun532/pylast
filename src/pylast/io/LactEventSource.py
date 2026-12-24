@@ -67,9 +67,17 @@ class LactEventSource:
     or above this signal. ``saturation_mask`` follows camera pixel order,
     ``n_saturated_pixels`` counts the flags and ``is_saturated`` means at least
     one flagged pixel. Flags never alter the recorded charge.
+
+    For integrated-image exports pass ``use_waveforms=False``. Triggered
+    cameras then take DL0 directly from observations.image_pe, even in
+    files containing waveforms. Skip the waveform Calibrator in this mode.
+    The default keeps the original R1 behaviour for waveform analyses.
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, use_waveforms=True, **kwargs):
+        self.use_waveforms = use_waveforms
+        if not use_waveforms:
+            kwargs["use_waveforms"] = False
         self._source = _NativeLactEventSource(*args, **kwargs)
         self._triggered_tels_by_event_id = {}
         self._trigger_timing_by_event_id = {}
@@ -104,19 +112,21 @@ class LactEventSource:
 
     def simulation_metadata(self):
         """Read the single LACT_sim config entry, when present, once per output run."""
+        metadata = {} if self.use_waveforms else {"calib_version": "LACT_sim observations.image_pe"}
         if not self._input_filename:
-            return {}
+            return metadata
         import ROOT
 
         with ROOT.TDirectory.TContext(), ROOT.TFile.Open(str(self._input_filename), "READ") as file:
             tree = file.Get("config")
             if not tree or not tree.InheritsFrom("TTree") or tree.GetEntries() != 1:
-                return {}
+                return metadata
             tree.GetEntry(0)
             if str(getattr(tree, "producer", "")) != "LACT_sim":
-                return {}
-            return _simulation_metadata(str(getattr(tree, "producer_version", "")),
-                                        str(getattr(tree, "expanded_config_text", "")))
+                return metadata
+            metadata.update(_simulation_metadata(str(getattr(tree, "producer_version", "")),
+                                                 str(getattr(tree, "expanded_config_text", ""))))
+            return metadata
 
     def _read_root_triggered_tels(self, event_id):
         filename = self._input_filename
@@ -503,7 +513,7 @@ class LactEventSource:
         """
 
         event_id = _event_id(event_or_id)
-        if event_id is None:
+        if event_id is None or not self.use_waveforms:
             return {}
         self._load_root_waveform_timing()
         if not self._waveform_time_centers_ns:

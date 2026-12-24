@@ -58,7 +58,8 @@ public:
                     std::vector<int> subarray,
                     bool load_simulated_showers,
                     bool allow_legacy_cherenkov_alias,
-                    double saturation_threshold_pe = default_saturation_threshold_pe);
+                    double saturation_threshold_pe = default_saturation_threshold_pe,
+                    bool use_waveforms = true);
     ~LactEventSource() override;
 
     void open_file() override;

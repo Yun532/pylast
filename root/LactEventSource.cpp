@@ -92,7 +92,8 @@ LactEventSource::LactEventSource(const std::string& filename,
                                  std::vector<int> subarray,
                                  bool load_simulated_showers,
                                  bool /*allow_legacy_cherenkov_alias*/,
-                                 double saturation_threshold_pe)
+                                 double saturation_threshold_pe,
+                                 bool use_waveforms)
     : EventSource(filename, max_events, subarray, load_simulated_showers),
       saturation_threshold_pe(saturation_threshold_pe)
 {
@@ -106,14 +107,16 @@ LactEventSource::LactEventSource(const std::string& filename,
     load_schema();
     load_camera_pixels();
     load_optics();
-    load_waveforms();
+    // In image_pe mode the existing integrated-image path builds DL0
+    // directly, without reading or materializing any waveform samples.
+    if (use_waveforms) load_waveforms();
     load_telescopes();
     load_corsika_events();
     if (load_simulated_showers) {
         load_all_simulated_showers();
     }
     load_observations();
-    validate_waveforms();
+    if (use_waveforms) validate_waveforms();
     build_event_order();
 }
 

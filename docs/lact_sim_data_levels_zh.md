@@ -21,7 +21,7 @@ SiPM 微单元饱和
           v
 ROOT observations.image_pe
           |                         |
-          | 无波形                  | 实测 mV 波形
+          | 无波形或跳过波形        | 读取 mV 波形
           v                         v
 pyLAST event.dl0              ROOT waveforms.sample_value
                                     |
@@ -55,7 +55,7 @@ NSB。
 
 | 文件字段 | 含义 | pyLAST 对应 | 推荐用途 |
 | --- | --- | --- | --- |
-| ROOT `observations.image_pe` | 包含上游已模拟的 SiPM 响应的积分电荷 | `event.simulation.tels[tel_id].detector_image_pe`，无波形时也写入 DL0 | 默认模拟相机图和阈值标记 |
+| ROOT `observations.image_pe` | 包含上游已模拟的 SiPM 响应的积分电荷 | `event.simulation.tels[tel_id].detector_image_pe`，无波形或设置 `use_waveforms=False` 时也写入触发镜 DL0 | 默认模拟相机图和阈值标记 |
 | ROOT `observations.image_primary_cherenkov_pe` | PDE 后、饱和前的 Cherenkov 真值，不含 NSB | `event.simulation.tels[tel_id].true_image` | 真值诊断；旧文件的 `image_cherenkov_pe` 仍可读取 |
 | ROOT `observations.image_primary_nsb_pe` | 饱和前 NSB 分量 | 当前不映射到标准 pyLAST 层级 | NSB 分量诊断 |
 | ROOT `observations.image_fired_cherenkov_pe` | 微单元饱和后的 Cherenkov 整数 fired PE | 当前不映射到标准 pyLAST 层级 | 饱和诊断 |
@@ -75,33 +75,39 @@ NSB。
 
 ## 3. 无波形和有波形的区别
 
-当 LACT ROOT 没有 `waveforms` 树时，`LactEventSource` 直接把
-`observations.image_pe` 写入 DL0。这是当前 LACT_sim 用户配置的默认方式：
+生成模拟 ROOT 样例时设置 `use_waveforms=False`。此时即便有 `waveforms` 树，
+`LactEventSource` 也直接用 `observations.image_pe` 构建触发相机的 DL0。
+没有波形树的文件默认就走这条路径。两种情况下都跳过 `Calibrator`。
 
 ```python
 from pylast.io import LactEventSource
 
-source = LactEventSource("lact_events.root", max_events=-1)
-event = source[0]
+source = LactEventSource("lact_events.root", use_waveforms=False)
+event = next(e for e in source if e.dl0 is not None and e.dl0.tels)
+tel_id = min(event.dl0.tels)
 
 image = event.dl0.tels[tel_id].image
 truth = event.simulation.tels[tel_id].true_image
 ```
 
-当文件包含 `waveforms` 树时，ROOT 中的 `waveforms.sample_value` 仍保存原始 mV
-采样。`LactEventSource` 在建立 R1 时按下式转换为“每个采样点贡献的 PE 电荷”；
-如果不运行 `Calibrator`，DL0 不存在：
+原先的波形分析脚本可以继续使用默认的 `use_waveforms=True`。如果存在波形树且
+`waveforms.sample_value` 单位为 mV，读取时先换算成每个采样点的 PE 电荷并建立 R1。
+再由 `Calibrator` 生成 DL0。全波形积分的计算方式如下。
 
 ```text
 PE = sum_t(sample_value_mV) * sample_width_ns / single_pe_area_mv_ns
 ```
 
-要让 DL0 严格对应完整的饱和后积分图像，应使用全波形提取器：
+需要对保存的采样窗口积分时，使用全波形提取器。积分结果可能与模拟直接输出的
+`image_pe` 不同。
 
 ```python
 import json
 from pylast.calib import Calibrator
 
+source = LactEventSource("lact_events.root", use_waveforms=True)
+event = next(e for e in source if e.r1 is not None and e.r1.tels)
+tel_id = min(event.r1.tels)
 calibrator = Calibrator(
     source.subarray,
     json.dumps({"image_extractor_type": "FullWaveFormExtractor"}),

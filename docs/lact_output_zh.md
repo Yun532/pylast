@@ -38,9 +38,9 @@
 | `mc_charge` | 模拟中的初级切伦科夫光电子真值，单位 p.e.，不含夜天光。实测无此真值。 |
 | `clean_mask` | 清洗保留的像素。显示清洗图时使用 `charge * clean_mask`。 |
 
-1115 run 1001 样例有波形。`FullWaveFormExtractor` 对每个像素累加全部 30 个采样点，每点 4 ns。输入振幅为 mV 时，先乘采样间隔并除以单光电子脉冲面积，得到各点的 p.e. 贡献。0803 run 20311 样例无波形，直接使用 LACT_sim 提供的 `observations.image_pe`。其他文件的积分方式取决于生成 DL1 时的标定配置。
+生成模拟样例时用 `LactEventSource(path, use_waveforms=False)`。1115 run 1001 和 0803 run 20311 都从 LACT_sim 的 `observations.image_pe` 取得相机图像，按像素编号展开后直接进入 DL0。清洗、Hillas 参数、重建和写出的 `charge` 使用同一份电荷。即使输入有波形，也跳过波形读取和积分。该模式默认在 `run.calib_version` 记录 `LACT_sim observations.image_pe`。
 
-`plot_raw_images` 默认的 `auto` 在原始模拟 ROOT 上优先使用 `observations.image_pe`，读回合并版时使用 `charge`。比较两者的积分图时，先对有波形的原始输入运行相同的标定，再对两边显式指定 `image_level="dl0"`。查看模拟真值用 `image_level="truth"`。
+`plot_raw_images` 默认的 `auto` 在原始模拟 ROOT 上优先使用 `observations.image_pe`，读回合并版时使用 `charge`。查看模拟真值用 `image_level="truth"`。旧版 1115 run 1001 样例的 `charge` 来自 `FullWaveFormExtractor` 对 30 个 4 ns 采样点的积分，可能与 `image_pe` 有差异。读回时保留原文件中的值。请根据运行记录判断电荷来源，文件格式版本只描述表结构。
 
 ### 相机时间
 
@@ -49,7 +49,7 @@
 | 字段 | 含义 |
 |---|---|
 | `tel_events.time_first_ns` | 原始 `observations.time_first_ns`，即该镜在模拟事例时间轴上的零点，可为负。 |
-| `pixels.peak_time` | 有波形时取最大正振幅所在采样区间的中心时刻。只有积分图像时沿用 LACT_sim 的 `image_time_peak_ns`。两者都减去该镜零点。 |
+| `pixels.peak_time` | 直接读 `image_pe` 时沿用 LACT_sim 的 `image_time_peak_ns`。使用波形时取最大正振幅所在采样区间的中心时刻。两者都减去该镜零点。 |
 | `pixels.mean_time` | 波形提取器在原积分窗口内计算的正振幅加权时间，减去该镜零点。未提供波形加权时间时为空数组。 |
 | `pixels.peak_sample` | 从 0 开始的峰值采样点编号。没有波形和原始峰位编号时为空数组。 |
 
@@ -152,16 +152,26 @@ Rabbittime = ns_in_second // 8
 
 ## 多台模拟
 
-沿用模拟事件源、图像处理器和 C++ 多台 `ShowerProcessor`。如果模拟输入还需要标定，先运行原有标定步骤。
+下面直接使用 LACT_sim 的探测器图像。用原有的清洗配置 `image_cfg` 和重建配置 `reco_cfg`，其中 Hillas 的 `use_fake_hillas` 设为 `False`。如需外部大气模型，在创建处理器前照常加载。这里跳过波形标定器 `Calibrator`。
 
 ```python
+import json
+from pylast.io import LactEventSource, LactDataWriter
+from pylast.image import ImageProcessor
+from pylast.reco import ShowerProcessor
+
+source = LactEventSource(str(input_root), use_waveforms=False)
+image_processor = ImageProcessor(source.subarray, config_str=json.dumps(image_cfg))
+processor = ShowerProcessor(source.subarray, config_str=json.dumps(reco_cfg))
+
 with LactDataWriter(
-    source, "output_mc", output_mode="all", write_images=False,
+    source, "output_mc", output_mode="all", write_images=True,
     run_id=20311, subrun_id=1, reco_version="hillas",
 ) as writer:
     for event in source:
-        image_processor(event)
-        processor(event)
+        if event.dl0 is not None and event.dl0.tels:
+            image_processor(event)
+            processor(event)
         writer(event)
 ```
 
@@ -231,7 +241,7 @@ with LactDataReader("run001001.0001.merged.root", read_images=False, read_dl2=Fa
 
 - `source.run` 是运行信息字典。`events()` 和 `tel_events()` 返回 DataFrame，省略列名时读全表。精简 user 文件和单独的 DL2 文件只支持表读取。事件对象沿用原生 32 位编号，超出范围请用表读取。
 - 同一组拆分文件须匹配 run、分片和格式版本。读取器按事件和台号核对键。无触发事例保留空的 `event.dl1.tels`。清洗失败的相机有电荷时仍在 `event.dl0.tels` 中。
-- `source.pixels(i)[tel_id]` 按事例序号读取该镜的电荷、掩码和文件中的时间数组。像素电荷为标定后的积分图像，不能恢复未保存的波形或重新积分。原生事件角度使用弧度，表格角度使用度。无像素时可以用已保存的 Hillas 参数重建，不能画相机图或重新清洗。
+- `source.pixels(i)[tel_id]` 按事例序号读取该镜的电荷、掩码和文件中的时间数组。读回直接使用保存的电荷，不能恢复未保存的波形或重新积分。原生事件角度使用弧度，表格角度使用度。无像素时可以用已保存的 Hillas 参数重建，不能画相机图或重新清洗。
 - 原生 Hillas 使用进程共享的大气表。首次访问 `source.subarray` 会选用该文件的高度和深度，缺失时清空旧表。交替使用多个源时，运行原生 Hillas 前调用对应的 `source.activate_atmosphere()`。
 
 ### 用 uproot 直接读表
