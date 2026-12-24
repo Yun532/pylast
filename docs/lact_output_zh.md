@@ -28,6 +28,20 @@
 
 拆分版的前三项写入 DL1，掩码写入 DL1 image。合并版和精简版均保留这四项。设置 `write_images=False` 时，只保留前三项。
 
+### 像素电荷与模拟真值
+
+合并版和拆分版 DL1 image 使用同一张 `pixels` 表。每行对应一台有读出记录的相机，向量按相机像素顺序排列。
+
+| 分支 | 含义 |
+|---|---|
+| `charge` | 清洗前的像素电荷，单位 p.e.。从已处理的 DL1 图像取值，未形成有效图像时取 DL0。写文件时不重复积分。 |
+| `mc_charge` | 模拟中的初级切伦科夫光电子真值，单位 p.e.，不含夜天光。实测无此真值。 |
+| `clean_mask` | 清洗保留的像素。显示清洗图时使用 `charge * clean_mask`。 |
+
+1115 run 1001 样例有波形。`FullWaveFormExtractor` 对每个像素累加全部 30 个采样点，每点 4 ns。输入振幅为 mV 时，先乘采样间隔并除以单光电子脉冲面积，得到各点的 p.e. 贡献。0803 run 20311 样例无波形，直接使用 LACT_sim 提供的 `observations.image_pe`。其他文件的积分方式取决于生成 DL1 时的标定配置。
+
+`plot_raw_images` 默认的 `auto` 在原始模拟 ROOT 上优先使用 `observations.image_pe`，读回合并版时使用 `charge`。比较两者的积分图时，先对有波形的原始输入运行相同的标定，再对两边显式指定 `image_level="dl0"`。查看模拟真值用 `image_level="truth"`。
+
 ### 相机时间
 
 每个事例的每台望远镜分别以首个切伦科夫光电子到达为 0 ns。三个时间字段的单位都是 ns，独立于观测事例的 Rabbit 时间和 UTC。
@@ -174,6 +188,53 @@ with LactDataWriter(
 重建器提供的明确原因优先。0803 的 run 20311 和 1115 的 run 1001 生产日志均为 CORSIKA 7.7410，未启用 SLANT，纵向步长 20 g/cm²。`mc_x_max` 取电子与正电子总数峰值所在格的中心，为垂直深度。`x_max` 由估计海拔换算为垂直深度。两者可按垂直深度比较，但应保留真值的分档信息，不额外乘除 cos(20°)。其他模拟批次需先检查其输入约定。
 
 ## 读取和关联
+
+### 用 LactDataReader 从 DL1 继续处理
+
+从这个版本重新编译并安装 pyLAST，读取需要 `uproot>=5`。原有 `LactEventSource` 读模拟输入，`LactRealEventSource` 读实测输入，`RootEventSource` 仍读原生分层文件。
+
+```python
+from pylast.io import LactDataReader
+from pylast.visualize import plot_raw_images, plot_clean_images
+
+with LactDataReader("run001001.0001.merged.root") as source:
+    event = source.by_id(11507)       # 也可用 source[923] 取第 924 条
+    plot_raw_images(event, source=source)
+    plot_clean_images(event, source=source)
+    events = source.events(["run_id", "event_id", "n_images", "energy"])
+    images = source.tel_events(["run_id", "event_id", "tel_id", "intensity", "width"])
+```
+
+拆分版以 DL1 为主文件。画相机图时加上 `image_file`，查看已保存的重建时加上 `dl2_file`。下面从实测单台 DL1 重新推理，`mono_config` 沿用本地模型配置。
+
+```python
+from pylast.reco.PortableMonoReconstructor import PortableMonoReconstructor
+
+with LactDataReader("dl1/run000444.0001.dl1.root",
+                    image_file="dl1_image/run000444.0001.dl1_image.root") as source:
+    event = source.by_id(225062)
+    mono = PortableMonoReconstructor(source.subarray, mono_config)
+    result = mono(event, telescope_id=0)
+    plot_clean_images(event, source=source, show_reco_position=True,
+                      reconstructor=mono.geometry_name)
+```
+
+仅使用多台模型所需的图像参数时，可以直接读 DL1。对于合并版，可以关闭像素和原有重建结果。单台和多台均使用 `use_fake_hillas=False`。
+
+```python
+from pylast.reco.PortableStereoReconstructor import PortableStereoReconstructor
+
+with LactDataReader("run001001.0001.merged.root", read_images=False, read_dl2=False) as source:
+    stereo = PortableStereoReconstructor(source.subarray, stereo_config)
+    result = stereo(source.by_id(11507))
+```
+
+- `source.run` 是运行信息字典。`events()` 和 `tel_events()` 返回 DataFrame，省略列名时读全表。精简 user 文件和单独的 DL2 文件只支持表读取。事件对象沿用原生 32 位编号，超出范围请用表读取。
+- 同一组拆分文件须匹配 run、分片和格式版本。读取器按事件和台号核对键。无触发事例保留空的 `event.dl1.tels`。清洗失败的相机有电荷时仍在 `event.dl0.tels` 中。
+- `source.pixels(i)[tel_id]` 按事例序号读取该镜的电荷、掩码和文件中的时间数组。像素电荷为标定后的积分图像，不能恢复未保存的波形或重新积分。原生事件角度使用弧度，表格角度使用度。无像素时可以用已保存的 Hillas 参数重建，不能画相机图或重新清洗。
+- 原生 Hillas 使用进程共享的大气表。首次访问 `source.subarray` 会选用该文件的高度和深度，缺失时清空旧表。交替使用多个源时，运行原生 Hillas 前调用对应的 `source.activate_atmosphere()`。
+
+### 用 uproot 直接读表
 
 ```python
 import uproot

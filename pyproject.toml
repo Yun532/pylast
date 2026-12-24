@@ -30,6 +30,7 @@ dependencies = [
 
 [project.optional-dependencies]
 real-data = ["uproot>=5"]
+lact-reader = ["uproot>=5"]
 mono = [
     "numpy==2.3.3",
     "pandas==3.0.3",

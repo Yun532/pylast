@@ -96,6 +96,8 @@ void ImageProcessor::setUp() {
 }
 // First is clean the image , then extractor the parameter
 void ImageProcessor::operator()(ArrayEvent &event) {
+  if (!event.dl0)
+    throw std::invalid_argument("ImageProcessor needs DL0 charges. Load the pixel data before cleaning.");
   event.rounded_tel_hillas.clear();
   if (!event.dl1) {
     event.dl1 = DL1Event();
@@ -515,6 +517,7 @@ void ImageProcessor::handle_simulation_level(ArrayEvent &event) {
 
   for (const auto tel_id : event.simulation->triggered_tels) {
     auto &simulated_camera = event.simulation->tels.at(tel_id);
+    if (!simulated_camera->fake_image.size()) continue;
     if (exclude_saturated_pixels_at &&
         simulated_camera->saturation_mask.count() >= exclude_saturated_pixels_at)
       continue;
